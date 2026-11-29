@@ -99,6 +99,50 @@ fn computed_mass(world: &World, entity: Entity) -> f32 {
 }
 
 #[test]
+fn launches_continue_while_existing_projectiles_are_still_active() {
+    let mut app = app();
+    let request = |shot: u32| LaunchRequest {
+        origin: Vec3::new(2.0 * shot as f32, 1.1, 5.0),
+        direction: Dir3::NEG_Z,
+        shape: if shot.is_multiple_of(2) {
+            ProjectileShape::Sphere
+        } else {
+            ProjectileShape::Cube
+        },
+    };
+    for shot in 0..14 {
+        app.world_mut()
+            .resource_mut::<LaunchRequests>()
+            .queue
+            .push_back(request(shot));
+        app.update();
+        assert_eq!(
+            app.world().resource::<ImpactStats>().launched,
+            u64::from(shot + 1)
+        );
+    }
+
+    // Some application frames can queue several launches before the next fixed step.
+    app.world_mut()
+        .resource_mut::<LaunchRequests>()
+        .queue
+        .extend((14..28).map(request));
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.resource::<ImpactStats>().launched, 28);
+    let mut active_x: Vec<_> = world
+        .query_filtered::<&Position, With<RigidProjectile>>()
+        .iter(world)
+        .map(|position| position.0.x)
+        .collect();
+    active_x.sort_by(f32::total_cmp);
+    assert_eq!(
+        active_x,
+        (0..28).map(|shot| 2.0 * shot as f32).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn firing_uses_the_camera_pose_written_in_the_same_update() {
     let parent = Transform::from_xyz(10.0, 2.0, -3.0)
         .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));

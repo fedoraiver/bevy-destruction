@@ -54,14 +54,9 @@ pub(super) fn spawn_projectiles(
     mut requests: ResMut<LaunchRequests>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    projectiles: Query<Entity, With<RigidProjectile>>,
     mut stats: ResMut<ImpactStats>,
 ) {
-    let mut count = projectiles.iter().len();
     for request in requests.queue.drain(..) {
-        if count >= 12 {
-            continue;
-        }
         let (mesh, collider) = match request.shape {
             ProjectileShape::Sphere => (Mesh::from(Sphere::new(0.65)), Collider::sphere(0.65)),
             ProjectileShape::Cube => (
@@ -100,7 +95,6 @@ pub(super) fn spawn_projectiles(
                     ..default()
                 },
             ));
-        count += 1;
         stats.launched += 1;
     }
 }
