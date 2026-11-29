@@ -5,7 +5,7 @@ import math
 from bevy_acceptance.driver import assert_that
 
 from physics_fixture import (
-    CHUNK, IDENTITY, VIRTUAL_TIME, add, bodies, component, cross, paused_physics,
+    CHILD, CHUNK, IDENTITY, VIRTUAL_TIME, add, bodies, component, cross, paused_physics,
     point_center, rotate, scale,
 )
 from render_evidence import color_spread, compare, region
@@ -46,13 +46,19 @@ def set_resource_field(game, resource, path, value):
     game.call("world.mutate_resources", {"resource": resource, "path": path, "value": value})
 
 
-def mesh_tags(game):
-    return {row["components"][TAG]["value"] for row in game.query(TAG)}
+def chunk_mesh_tags(game):
+    chunks = {row["entity"] for row in game.query(IDENTITY)}
+    # Dust also uses MeshTag to store its instance slot.
+    return {
+        row["components"][TAG]["value"]
+        for row in game.query(TAG, CHILD)
+        if row["components"][CHILD] in chunks
+    }
 
 
 def update_heat(game, gravity, scale, tag):
     set_resource_field(game, GRAVITY, ".0", [axis * scale for axis in gravity])
-    return game.wait(lambda: tag in mesh_tags(game) and game.resource(VIEW),
+    return game.wait(lambda: tag in chunk_mesh_tags(game) and game.resource(VIEW),
                      f"the real force shader mesh tag to reach level {tag}")
 
 
@@ -253,7 +259,7 @@ def exercise(game, scenario, options):
         captured = game.resource(SAMPLES)
         assert_that(not game.resource(CAPTURE)["enabled"] and not captured["dynamic"] and not captured["impulses"],
                     "Disabling heat retained force samples")
-        assert_that(not (mesh_tags(game) & {1, 2}), "Disabled heat left mesh tags painted")
+        assert_that(not (chunk_mesh_tags(game) & {1, 2}), "Disabled heat left mesh tags painted")
         evidence.update(cleared=cleared, screenshot=capture(game, "05-force-clear.png"))
 
 
