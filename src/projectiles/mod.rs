@@ -61,7 +61,7 @@ const IMPACT_BREAK_LIMIT: usize = 8;
 const DYNAMIC_IMPACT_BREAK_LIMIT: usize = IMPACT_BREAK_LIMIT / 2;
 
 #[derive(Clone, Copy)]
-#[cfg_attr(feature = "brp", derive(Reflect))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect))]
 pub enum ProjectileShape {
     Sphere,
     Cube,
@@ -79,21 +79,21 @@ pub struct LaunchRequests {
 }
 
 #[derive(Component)]
-#[cfg_attr(feature = "brp", derive(Reflect), reflect(Component))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect), reflect(Component))]
 pub struct RigidProjectile {
     age: f32,
-    #[cfg(feature = "brp")]
+    #[cfg(feature = "acceptance-test")]
     shape: ProjectileShape,
 }
 
 #[derive(Resource, Default, Clone)]
-#[cfg_attr(feature = "brp", derive(Reflect), reflect(Resource))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect), reflect(Resource))]
 pub struct ImpactStats {
     pub launched: u64,
     pub contacts: u64,
-    #[cfg(feature = "brp")]
+    #[cfg(feature = "acceptance-test")]
     pub sphere_contacts: u64,
-    #[cfg(feature = "brp")]
+    #[cfg(feature = "acceptance-test")]
     pub cube_contacts: u64,
     pub broken_bonds: u64,
     pub last_impulse: f32,

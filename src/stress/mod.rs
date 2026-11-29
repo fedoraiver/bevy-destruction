@@ -30,7 +30,7 @@ use self::{
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
-#[cfg_attr(feature = "brp", derive(Reflect))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect))]
 pub struct SolverSettings {
     pub relative_tolerance: f64,
     pub max_iterations: usize,
@@ -46,7 +46,7 @@ impl Default for SolverSettings {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-#[cfg_attr(feature = "brp", derive(Reflect))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect))]
 pub struct NodeLoad {
     pub force: V3,
     pub moment: V3,

@@ -75,7 +75,7 @@ pub(super) fn spawn_projectiles(
                 Name::new("Unbreakable rigid impactor"),
                 RigidProjectile {
                     age: 0.0,
-                    #[cfg(feature = "brp")]
+                    #[cfg(feature = "acceptance-test")]
                     shape: request.shape,
                 },
                 RigidBody::Dynamic,

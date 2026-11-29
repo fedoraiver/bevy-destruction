@@ -15,7 +15,7 @@ use crate::{
     vfx::BreakBurst,
 };
 
-#[cfg(feature = "brp")]
+#[cfg(feature = "acceptance-test")]
 use super::RigidProjectile;
 use super::{
     ClusterImpact, IMPACT_BREAK_LIMIT, IMPACT_MIN_SPEED, ImpactState, ImpactStats,
@@ -62,7 +62,7 @@ pub(super) fn impact_damage(
     patches: Query<&PatchInstance>,
     transforms: TransformHelper,
     mut bursts: MessageWriter<BreakBurst>,
-    #[cfg(feature = "brp")] projectiles: Query<&Collider, With<RigidProjectile>>,
+    #[cfg(feature = "acceptance-test")] projectiles: Query<&Collider, With<RigidProjectile>>,
 ) {
     let capture = capture.is_some_and(|capture| capture.enabled);
     let captured_at = time.elapsed_secs_f64();
@@ -71,7 +71,7 @@ pub(super) fn impact_damage(
     let mut hits = BTreeMap::<(Entity, String), Vec3>::new();
     let mut shocks = BTreeMap::<(Entity, (Entity, Entity)), ClusterImpact>::new();
     let mut contact_count = 0;
-    #[cfg(feature = "brp")]
+    #[cfg(feature = "acceptance-test")]
     let (mut sphere_contacts, mut cube_contacts) = (0, 0);
     let mut max_impulse = 0.0_f32;
     for pair in graph.iter_active_touching() {
@@ -169,7 +169,7 @@ pub(super) fn impact_damage(
         if structural_contact {
             touching.insert(key);
             contact_count += 1;
-            #[cfg(feature = "brp")]
+            #[cfg(feature = "acceptance-test")]
             for entity in [pair.collider1, pair.collider2] {
                 if let Ok(collider) = projectiles.get(entity) {
                     let shape = collider.shape();
@@ -306,7 +306,7 @@ pub(super) fn impact_damage(
         samples.record_force(sample);
     }
     stats.contacts += contact_count;
-    #[cfg(feature = "brp")]
+    #[cfg(feature = "acceptance-test")]
     {
         stats.sphere_contacts += sphere_contacts;
         stats.cube_contacts += cube_contacts;

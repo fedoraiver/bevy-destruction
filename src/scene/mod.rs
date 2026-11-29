@@ -72,15 +72,15 @@ impl Plugin for DemoScenePlugin {
 }
 
 #[derive(Component)]
-#[cfg_attr(feature = "brp", derive(Reflect))]
-#[cfg_attr(feature = "brp", reflect(Component))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect))]
+#[cfg_attr(feature = "acceptance-test", reflect(Component))]
 pub struct DemoCamera;
 
 #[derive(Component)]
 pub(crate) struct DemoRoot;
 
 #[derive(Component)]
-#[cfg_attr(feature = "brp", derive(Reflect), reflect(Component))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect), reflect(Component))]
 pub struct ChunkInstance {
     pub alive: bool,
     pub triangles: Vec<[Vec3; 3]>,
@@ -97,7 +97,7 @@ impl ChunkInstance {
 }
 
 #[derive(Component)]
-#[cfg_attr(feature = "brp", derive(Reflect), reflect(Component))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect), reflect(Component))]
 pub struct BondInstance {
     pub id: String,
     pub endpoints: [Entity; 2],
@@ -105,21 +105,21 @@ pub struct BondInstance {
 }
 
 #[derive(Component)]
-#[cfg_attr(feature = "brp", derive(Reflect), reflect(Component))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect), reflect(Component))]
 pub struct ChunkIdentity {
     pub building: Entity,
     pub id: String,
 }
 
 #[derive(Component)]
-#[cfg_attr(feature = "brp", derive(Reflect), reflect(Component))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect), reflect(Component))]
 pub struct RemovedChunk;
 
 #[derive(Component)]
-#[cfg_attr(feature = "brp", derive(Reflect), reflect(Component))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect), reflect(Component))]
 pub struct DamageDetail {
     pub patch_ids: Vec<String>,
-    #[cfg(feature = "brp")]
+    #[cfg(feature = "acceptance-test")]
     pub triangles: usize,
 }
 
@@ -130,7 +130,7 @@ pub(crate) struct RefreshDamageDetails;
 pub(crate) struct UpdateDamageDetails;
 
 #[derive(Resource, Default)]
-#[cfg_attr(feature = "brp", derive(Reflect), reflect(Resource))]
+#[cfg_attr(feature = "acceptance-test", derive(Reflect), reflect(Resource))]
 pub struct DetailStats {
     pub patches: usize,
     pub active_meshes: usize,

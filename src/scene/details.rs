@@ -197,7 +197,7 @@ pub(super) fn update_details(
                 mesh
             });
             if let Some(mesh) = combined {
-                #[cfg(feature = "brp")]
+                #[cfg(feature = "acceptance-test")]
                 let triangles = mesh
                     .indices()
                     .map_or(mesh.count_vertices(), |indices| indices.len())
@@ -217,7 +217,7 @@ pub(super) fn update_details(
                     Transform::IDENTITY,
                     DamageDetail {
                         patch_ids,
-                        #[cfg(feature = "brp")]
+                        #[cfg(feature = "acceptance-test")]
                         triangles,
                     },
                 ));
