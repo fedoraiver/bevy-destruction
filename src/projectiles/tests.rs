@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     camera::CameraControl,
+    interaction::{DamageRequest, Tool, use_tool},
     physics::{Cluster, DestructionPhysicsPlugin, building_clusters},
     scene::spawn_bonds,
     test_fixtures::{BEAM, LEFT_BOND, RIGHT_BOND, spawn_beam},
@@ -63,9 +64,6 @@ fn app() -> App {
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<StandardMaterial>>()
         .init_resource::<Assets<DestructibleAsset>>()
-        .init_resource::<ButtonInput<MouseButton>>()
-        .init_resource::<ButtonInput<KeyCode>>()
-        .init_resource::<CameraControl>()
         .insert_resource(Time::<Fixed>::from_hz(60.0))
         .insert_resource(TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_secs_f64(1.0 / 60.0),
@@ -153,17 +151,19 @@ fn firing_uses_the_camera_pose_written_in_the_same_update() {
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<CameraControl>()
+        .init_resource::<Tool>()
         .init_resource::<LaunchRequests>()
+        .add_message::<DamageRequest>()
         .add_systems(
             Update,
             (
                 move |buttons: Res<ButtonInput<MouseButton>>,
                       mut transform: Single<&mut Transform, With<DemoCamera>>| {
-                    if buttons.just_pressed(MouseButton::Right) {
+                    if buttons.just_pressed(MouseButton::Left) {
                         **transform = camera;
                     }
                 },
-                fire,
+                use_tool,
             )
                 .chain(),
         );
@@ -179,6 +179,7 @@ fn firing_uses_the_camera_pose_written_in_the_same_update() {
     let camera_entity = world
         .spawn((
             Name::new("Projectile launch camera"),
+            Camera::default(),
             Transform::IDENTITY,
             ChildOf(parent_entity),
             DemoCamera,
@@ -188,8 +189,11 @@ fn firing_uses_the_camera_pose_written_in_the_same_update() {
     let old_pose = *app.world().get::<GlobalTransform>(camera_entity).unwrap();
 
     app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Digit2);
+    app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
-        .press(MouseButton::Right);
+        .press(MouseButton::Left);
     app.world_mut().run_schedule(Update);
 
     let world = app.world();
@@ -211,9 +215,15 @@ fn scene_reset_clears_old_state_before_firing_in_the_same_update() {
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<CameraControl>()
+        .init_resource::<Tool>()
+        .add_message::<DamageRequest>()
         .add_systems(
             Update,
-            (|mut commands: Commands| commands.trigger(ResetProjectiles)).before(fire),
+            (
+                |mut commands: Commands| commands.trigger(ResetProjectiles),
+                use_tool,
+            )
+                .chain(),
         );
     let world = app.world_mut();
     world.spawn((
@@ -225,6 +235,7 @@ fn scene_reset_clears_old_state_before_firing_in_the_same_update() {
     ));
     world.spawn((
         Name::new("Scene reset camera"),
+        Camera::default(),
         Transform::IDENTITY,
         DemoCamera,
     ));
@@ -259,7 +270,10 @@ fn scene_reset_clears_old_state_before_firing_in_the_same_update() {
     });
     world
         .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::KeyR);
+        .press(KeyCode::Digit3);
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
 
     world.run_schedule(Update);
 

@@ -30,8 +30,7 @@ impl Plugin for FreeCameraPlugin {
                 initialize_camera.after(crate::scene::instantiate_pending),
                 move_camera,
             )
-                .chain()
-                .before(crate::interaction::cursor_damage),
+                .chain(),
         );
     }
 }

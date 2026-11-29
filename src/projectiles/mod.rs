@@ -16,7 +16,7 @@ use crate::vfx::BreakBurst;
 use self::{
     contact::impact_damage,
     dynamic_impact::InertialLoadCase,
-    launch::{fire, reset, retire_projectiles, spawn_projectiles},
+    launch::{reset, retire_projectiles, spawn_projectiles},
 };
 
 #[cfg(test)]
@@ -46,7 +46,6 @@ impl Plugin for ProjectilePlugin {
             .init_resource::<ImpactState>()
             .add_message::<BreakBurst>()
             .add_observer(reset)
-            .add_systems(Update, fire.after(crate::camera::move_camera))
             .add_systems(FixedUpdate, (spawn_projectiles, retire_projectiles))
             .add_systems(FixedPostUpdate, impact_damage.after(PhysicsSystems::Last));
     }

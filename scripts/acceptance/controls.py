@@ -9,8 +9,8 @@ from bevy_acceptance.brp import BrpError
 
 from gameplay import LOWER_WALL, UPPER_LEFT_WALL, UPPER_RIGHT_WALL, fly, position
 from runtime import (
-    POSITION_TOLERANCE, TYPES, break_wall, camera_angles, camera_state, facing, launch_projectile,
-    look_by, resource, rows, snapshot, wait_for_building,
+    POSITION_TOLERANCE, TYPES, break_wall, camera_angles, camera_state, capture, facing,
+    fire_projectile, launch_projectile, look_by, place_camera, resource, rows, snapshot, wait_for_building,
 )
 from smoke import front_faces
 
@@ -18,9 +18,11 @@ from smoke import front_faces
 CASES = {
     "controls.wasd": "W, A, S and D move the camera in the expected directions and stop on release.",
     "controls.mouse_look": "Relative mouse motion turns the camera in yaw and pitch and can be reversed.",
-    "controls.left_click": "A left click removes a limited group of chunks from the targeted wall.",
-    "controls.right_click": "A right click spawns one spherical rigid projectile.",
-    "controls.key_r": "R spawns one cubical rigid projectile.",
+    "controls.left_click": "The default tool removes a limited group of targeted chunks on left click.",
+    "controls.sphere_tool": "2 selects the sphere, and left click launches one without removing chunks.",
+    "controls.cube_tool": "3 selects the cube, and left click launches one without removing chunks.",
+    "controls.recapture": "Selecting a tool and recapturing the cursor leave projectiles unchanged.",
+    "controls.rapid_fire": "Consecutive left clicks launch and keep more than twelve projectiles in flight.",
     "controls.scene_keys": "F1 and F2 leave the active scene in place.",
     "controls.resume": "Esc pauses gameplay, and the Resume button returns to play.",
     "controls.reload": "Reload preserves the scene on error, loads another scene, and resets the same scene.",
@@ -47,9 +49,13 @@ def named_ui(game, label, *components):
     return matches[0] if matches else None
 
 
+def ui_visible(game, name):
+    node = named_ui(game, name, VISIBILITY)
+    return node is not None and node["components"][VISIBILITY] == "Visible"
+
+
 def menu_visible(game):
-    menu = named_ui(game, "Pause menu", VISIBILITY)
-    return menu is not None and menu["components"][VISIBILITY] == "Visible"
+    return ui_visible(game, "Pause menu")
 
 
 def open_menu(game):
@@ -136,16 +142,50 @@ def exercise(game, scenario, options):
                     "Mouse motion translated the camera")
 
     with game.case("controls.left_click") as evidence:
+        evidence["screenshot"] = capture(game, "01-delete-tool.png")
         evidence.update(break_wall(game, LOWER_WALL))
+        assert_that(evidence["after"]["launched"] == 0, "The default click also launched a projectile")
 
-    with game.case("controls.right_click") as evidence:
+    with game.case("controls.sphere_tool") as evidence:
         reset_rectangle(game, scenario)
         evidence.update(launch_projectile(game, "sphere", UPPER_LEFT_WALL))
+        assert_that(evidence["launched"]["removed_chunks"] == evidence["before"]["removed_chunks"],
+                    "Firing a sphere also removed chunks")
+        evidence["screenshot"] = capture(game, "02-sphere-tool.png")
 
-    with game.case("controls.key_r") as evidence:
-        reset_rectangle(game, scenario)
+    with game.case("controls.cube_tool") as evidence:
         evidence.update(launch_projectile(game, "cube", UPPER_RIGHT_WALL))
+        assert_that(evidence["launched"]["removed_chunks"] == evidence["before"]["removed_chunks"],
+                    "Firing a cube also removed chunks")
+        evidence["screenshot"] = capture(game, "03-cube-tool.png")
 
+    with game.case("controls.recapture") as evidence:
+        before = evidence["before"] = snapshot(game)
+        game.tap("Digit2")
+        game.tap("Tab")
+        game.wait(lambda: not ui_visible(game, "Crosshair"), "Tab to release the cursor")
+        with game.hold_button("Left"):
+            pass
+        game.wait(lambda: ui_visible(game, "Crosshair"), "the click to recapture the cursor")
+        after = evidence["after"] = snapshot(game)
+        assert_that(after["launched"] == before["launched"], "Selecting or recapturing fired a projectile")
+        assert_that(after["removed_chunks"] == before["removed_chunks"], "Recapturing removed wall chunks")
+
+    with game.case("controls.rapid_fire") as evidence:
+        reset_rectangle(game, scenario)
+        place_camera(game, (4.0, 30.0, 8.0), (4.0, 50.0, 6.0))
+        initial = previous = resource(game, "impact_stats")["launched"]
+        for shots in range(1, 15):
+            fire_projectile(game, "sphere" if shots % 2 else "cube")
+            launched = game.wait(
+                lambda: observed if (observed := resource(game, "impact_stats")["launched"]) > previous else None,
+                f"consecutive shot {shots} to launch",
+            )
+            assert_that(launched == previous + 1, f"Shot {shots} did not launch exactly one projectile")
+            previous = launched
+        evidence["consecutive_shots"] = previous - initial
+        active = evidence["active_projectiles"] = len(rows(game, with_=("projectile",)))
+        assert_that(active > 12, f"Only {active} projectiles survived the rapid-fire sequence")
 
     with game.case("controls.scene_keys") as evidence:
         initial = snapshot(game)
@@ -172,6 +212,7 @@ def exercise(game, scenario, options):
         game.wait(lambda: not menu_visible(game), "Escape to close the pause menu")
 
     with game.case("controls.reload") as evidence:
+        game.tap("Digit1")
         reload_case(game, scenario, evidence)
 
     with game.case("controls.quit") as evidence:

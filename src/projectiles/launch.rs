@@ -1,11 +1,9 @@
 use avian3d::prelude::*;
-use bevy::{prelude::*, transform::helper::TransformHelper};
-
-use crate::{camera::CameraControl, scene::DemoCamera};
+use bevy::prelude::*;
 
 use super::{
-    ImpactState, ImpactStats, LaunchRequest, LaunchRequests, PROJECTILE_MASS, PROJECTILE_SPEED,
-    ProjectileShape, ResetProjectiles, RigidProjectile,
+    ImpactState, ImpactStats, LaunchRequests, PROJECTILE_MASS, PROJECTILE_SPEED, ProjectileShape,
+    ResetProjectiles, RigidProjectile,
 };
 
 pub(super) fn reset(
@@ -17,36 +15,6 @@ pub(super) fn reset(
     requests.queue.clear();
     *state = ImpactState::default();
     *stats = ImpactStats::default();
-}
-
-pub(super) fn fire(
-    buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    control: Res<CameraControl>,
-    windows: Query<&Window>,
-    camera: (Query<Entity, With<DemoCamera>>, TransformHelper),
-    mut requests: ResMut<LaunchRequests>,
-) {
-    if !control.captured || control.suppress_click || !windows.iter().any(|window| window.focused) {
-        return;
-    }
-    let shape = if buttons.just_pressed(MouseButton::Right) {
-        ProjectileShape::Sphere
-    } else if keys.just_pressed(KeyCode::KeyR) {
-        ProjectileShape::Cube
-    } else {
-        return;
-    };
-    let (cameras, transforms) = camera;
-    if let Ok(entity) = cameras.single()
-        && let Ok(camera) = transforms.compute_global_transform(entity)
-    {
-        requests.queue.push_back(LaunchRequest {
-            origin: camera.translation() + camera.forward() * 1.5,
-            direction: camera.forward(),
-            shape,
-        });
-    }
 }
 
 pub(super) fn spawn_projectiles(

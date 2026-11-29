@@ -9,6 +9,7 @@ from physics_fixture import (
     point_center, rotate, scale,
 )
 from render_evidence import color_spread, compare, region
+from runtime import fire_projectile
 
 
 CASES = {
@@ -133,8 +134,7 @@ def inspect_contact(game, before, place_camera, capture):
         for shots, target in enumerate((TARGET, (6.1, 4.6, 0.0), (3.4, 1.65, 0.0)), start=1):
             eye = (target[0], target[1], 4.5)
             place_camera(game, eye, target)
-            with game.hold_button("Right"):
-                pass
+            fire_projectile(game, "sphere")
             try:
                 game.wait(lambda: game.resource(SAMPLES)["impulses"],
                           "the native shot to produce physical contact samples", timeout=6)
@@ -241,6 +241,7 @@ def exercise(game, scenario, options):
         evidence.update(inspect_contact(game, previous, place_camera, capture))
 
     with game.case("force.break_and_clear") as evidence:
+        game.tap("Digit1")
         place_camera(game, (6.2, 1.55, 6.0), (6.2, 1.55, 0.0))
         before = snapshot(game)
         with game.hold_button("Left"):

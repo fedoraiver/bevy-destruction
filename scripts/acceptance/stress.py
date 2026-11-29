@@ -9,7 +9,7 @@ from physics_fixture import (
     STRESS_SETTINGS, bodies, building_geometry, captures_at_rest, close_mass, component, cross, expect_stress,
     load_manifest, mass_from, mutate_resource, paused_physics, point_center, scale,
 )
-from runtime import place_camera, wait_for_building
+from runtime import fire_projectile, place_camera, wait_for_building
 
 
 CASES = {
@@ -53,11 +53,7 @@ def projectile_impact(game, root, building, shape, fraction, filename):
     before = game.resource(IMPACTS)
     contacts = f"{shape}_contacts"
     existing = {row["entity"] for row in game.query(with_=(PROJECTILE,))}
-    if shape == "sphere":
-        with game.hold_button("Right"):
-            pass
-    else:
-        game.tap("KeyR")
+    fire_projectile(game, shape)
 
     def impacted():
         after = game.resource(IMPACTS)

@@ -187,14 +187,16 @@ def break_wall(game, point):
     return {"target": point, "removed": removed, "before": before, "after": after}
 
 
+def fire_projectile(game, shape):
+    game.tap({"sphere": "Digit2", "cube": "Digit3"}[shape])
+    with game.hold_button("Left"):
+        pass
+
+
 def launch_projectile(game, shape, point):
     aim_at(game, point)
     before = snapshot(game)
-    if shape == "sphere":
-        with game.hold_button("Right"):
-            pass
-    else:
-        game.tap("KeyR")
+    fire_projectile(game, shape)
     launched = wait_for_state(game, lambda observed: observed["launched"] > before["launched"],
                               f"one new {shape} projectile")
     assert_that(launched["launched"] == before["launched"] + 1, "One input launched multiple projectiles")

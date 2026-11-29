@@ -61,7 +61,7 @@ pub(super) fn setup(mut commands: Commands, server: Res<AssetServer>, settings: 
             Text::new("Loading building…")
             TextFont { font_size: px(19.0) }
             TextColor(Color::srgb(0.88, 0.9, 0.94))
-            Node { position_type: PositionType::Absolute, left: px(22.0), bottom: px(18.0) }
+            Node { position_type: PositionType::Absolute, left: px(22.0), bottom: px(113.0) }
         })
         .insert(Hint);
 }
@@ -84,7 +84,7 @@ pub(super) fn update_hint(
         format!("Building error: {error}")
     } else if instance.bounds.is_some() {
         format!(
-            "WASD: move | Mouse: look | Space/Ctrl: up/down | Tab: cursor\nLeft: break | Right/R: rigid ball/cube | F1-F6: scenes | 0: edges | 9: heat | Esc: exit     {}/{} chunks",
+            "WASD: move | Mouse: look | Space/Ctrl: up/down | Tab: cursor\nLeft click: use tool | 0: edges | 9: heat | Esc: pause     {}/{} chunks",
             instance
                 .chunks
                 .values()
