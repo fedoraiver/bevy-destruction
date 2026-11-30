@@ -116,10 +116,10 @@ fn spawn_icon(slot: &mut ChildSpawnerCommands, tool: Tool) {
         },
     ))
     .with_children(|icon| match tool {
-        Tool::Remove => spawn_strokes(
-            icon,
-            &[
-                &[
+        Tool::Remove => {
+            spawn_strokes(
+                icon,
+                [
                     (4., 5.),
                     (18., 3.),
                     (27., 8.),
@@ -128,10 +128,13 @@ fn spawn_icon(slot: &mut ChildSpawnerCommands, tool: Tool) {
                     (3., 21.),
                     (4., 5.),
                 ],
-                &[(18., 3.), (12., 12.), (18., 16.), (12., 21.), (13., 27.)],
-                &[(12., 12.), (4., 15.)],
-            ],
-        ),
+            );
+            spawn_strokes(
+                icon,
+                [(18., 3.), (12., 12.), (18., 16.), (12., 21.), (13., 27.)],
+            );
+            spawn_strokes(icon, [(12., 12.), (4., 15.)]);
+        }
         Tool::SteelBall => {
             icon.spawn((
                 Name::new("Steel ball silhouette"),
@@ -162,10 +165,10 @@ fn spawn_icon(slot: &mut ChildSpawnerCommands, tool: Tool) {
                 BackgroundColor(ICON_INK),
             ));
         }
-        Tool::RigidCube => spawn_strokes(
-            icon,
-            &[
-                &[
+        Tool::RigidCube => {
+            spawn_strokes(
+                icon,
+                [
                     (15., 2.),
                     (28., 9.),
                     (28., 22.),
@@ -174,37 +177,35 @@ fn spawn_icon(slot: &mut ChildSpawnerCommands, tool: Tool) {
                     (2., 9.),
                     (15., 2.),
                 ],
-                &[(2., 9.), (15., 16.), (28., 9.)],
-                &[(15., 16.), (15., 29.)],
-            ],
-        ),
+            );
+            spawn_strokes(icon, [(2., 9.), (15., 16.), (28., 9.)]);
+            spawn_strokes(icon, [(15., 16.), (15., 29.)]);
+        }
     });
 }
 
-fn spawn_strokes(icon: &mut ChildSpawnerCommands, paths: &[&[(f32, f32)]]) {
+fn spawn_strokes<const N: usize>(icon: &mut ChildSpawnerCommands, path: [(f32, f32); N]) {
     let thickness = 2.25;
-    for path in paths {
-        for segment in path.windows(2) {
-            let start = Vec2::from(segment[0]);
-            let end = Vec2::from(segment[1]);
-            let center = (start + end) * 0.5;
-            let span = end - start;
-            let length = span.length() + thickness;
-            icon.spawn((
-                Name::new("Tool icon stroke"),
-                Pickable::IGNORE,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(center.x - length * 0.5),
-                    top: px(center.y - thickness * 0.5),
-                    width: px(length),
-                    height: px(thickness),
-                    border_radius: BorderRadius::MAX,
-                    ..default()
-                },
-                UiTransform::from_rotation(Rot2::radians(span.y.atan2(span.x))),
-                BackgroundColor(ICON_INK),
-            ));
-        }
+    for segment in path.windows(2) {
+        let start = Vec2::from(segment[0]);
+        let end = Vec2::from(segment[1]);
+        let center = (start + end) * 0.5;
+        let span = end - start;
+        let length = span.length() + thickness;
+        icon.spawn((
+            Name::new("Tool icon stroke"),
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(center.x - length * 0.5),
+                top: px(center.y - thickness * 0.5),
+                width: px(length),
+                height: px(thickness),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            UiTransform::from_rotation(Rot2::radians(span.y.atan2(span.x))),
+            BackgroundColor(ICON_INK),
+        ));
     }
 }
