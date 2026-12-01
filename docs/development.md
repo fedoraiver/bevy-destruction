@@ -2,6 +2,17 @@
 
 适用于建筑破坏插件、桌面入口和无窗验收入口。ECS 与物理 API 以工作区锁定的 Bevy `0.20.1`、Avian `0.8.0` 为准。[工作区依赖](../Cargo.toml)
 
+## 共享工作树构建缓存
+
+在用户级 Cargo 配置 `$CARGO_HOME/config.toml` 的 `[build]` 下设置 `build-dir`，让主检出和所有新工作树共用同一个中间产物目录。Windows 默认配置文件为 `%USERPROFILE%\.cargo\config.toml`。以下示例使用 D 盘的缓存路径。已有共享目录配置时，可直接从新工作树运行常规 Cargo 命令。
+
+```toml
+[build]
+build-dir = "D:/build-cache/cargo-build"
+```
+
+在各工作树根目录运行 `cargo metadata --locked --no-deps --format-version 1`。输出中的 `build_directory` 应为同一个路径，`target_directory` 应指向当前工作树的 `target/`，桌面与无窗验收的可执行文件构建后都保存在这里。工具链、目标平台、构建模式、特性和编译参数一致时，Cargo 会复用匹配的依赖产物。并行构建可能等待共享目录锁，直接运行 `cargo clean` 会清除共享缓存。[Cargo 目录配置](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir) · [Cargo 清理实现](https://doc.rust-lang.org/stable/nightly-rustc/src/cargo/ops/cargo_clean.rs.html)
+
 ## ECS 数据与实体关系
 
 - 用 `Entity` 标识运行时实体，以组件组合表达状态和能力。无数据的角色可以用标记组件表示，例如 `RemovedChunk`。项目代码创建的运行时实体及子实体在创建时提供可辨认的 `Name`，系统通过组件、关系和查询过滤条件选择实体。[场景与碎块组件](../src/scene/mod.rs)

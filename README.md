@@ -70,7 +70,7 @@ soft_particles = false
 ## 开发文档
 
 - [插件说明](docs/plugin.md)介绍资产、ECS 数据、刚体簇、自重承载、撞击断裂和受力诊断。
-- [开发规范](docs/development.md)覆盖 ECS 数据归属、系统调度、实体装配、模块组织和修改后的验证。
+- [开发规范](docs/development.md)覆盖 ECS 数据归属、系统调度、实体装配、模块组织和修改后的验证。多个 Git 工作树可[共享 Cargo 构建缓存](docs/development.md#共享工作树构建缓存)。
 - [测试指南](docs/testing.md)介绍如何为代码、资产及运行表现选择验证入口。
 - [在线 ECS 架构图](https://fedoraiver.github.io/bevy-destruction/)由 bevy-cicd 从桌面应用注册的调度生成。
 

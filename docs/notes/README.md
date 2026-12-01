@@ -54,5 +54,6 @@
 | [0024](implemented/0024-rust-analyzer-background-work.md) | 限制 Rust Analyzer 保存检查并行度和 VFS 扫描范围 |
 | [0026](implemented/0026-python-driven-acceptance.md) | Python 驱动无窗验收 |
 | [0027](implemented/0027-src-module-responsibilities.md) | 按职责拆分功能目录 |
+| [0028](implemented/0028-shared-worktree-build-cache.md) | 工作树之间共享 Cargo 构建缓存 |
 
-两个目录共用连续编号，下一个编号为 0028。整理前的编号、已被替代的方案和阶段性证据可在提交 `d462e4d` 中查阅。
+两个目录共用连续编号，下一个编号为 0029。整理前的编号、已被替代的方案和阶段性证据可在提交 `d462e4d` 中查阅。
