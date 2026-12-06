@@ -14,7 +14,7 @@
 
 涉及逐帧与固定步交接时，按改动覆盖一帧内零次、一次或多次固定步。在状态应当可见的时点断言，避免补跑系统掩盖顺序问题。物理用例用模拟时间推进，性能测量使用墙钟时间。
 
-Rust 模块测试共用双支点混凝土梁夹具，可在测试 `World` 中生成梁、拆除单侧支点并检查固定步内的受力和断裂。该模块通过 `#[cfg(test)]` 编译。[梁夹具](../src/test_fixtures.rs) · [应力测试](../src/stress_runtime/tests.rs)
+Rust 模块测试共用双支点混凝土梁夹具，可在测试 `World` 中生成梁、拆除单侧支点并检查固定步内的受力和断裂。固定的 v2 窄支撑夹具保留独立的受损连接图，便于验证求解器而不受正式场景重新分块影响。[梁夹具](../src/test_fixtures.rs) · [窄支撑夹具](../src/stress/fixtures/README.md) · [应力测试](../src/stress_runtime/tests.rs)
 
 ## 选择离屏用例
 
@@ -27,4 +27,34 @@ Rust 模块测试共用双支点混凝土梁夹具，可在测试 `World` 中生
 | [material.py](../scripts/acceptance/material.py)、[contact.py](../scripts/acceptance/contact.py)、[force.py](../scripts/acceptance/force.py) | 材质随刚体运动、断面遮罩和深度遮挡，以及受力热力、详查和实际冲量。 |
 | [profile.py](../scripts/acceptance/profile.py) | 连续离屏运行中的帧耗时采样。 |
 
-各脚本使用同一个无窗可执行文件。Python 为每个用例准备默认 `settings.toml`，运行后恢复原文件。脚本通过 BRP 读写生产 ECS、驱动输入并在状态满足条件时截图。物理调度内部的精确取证放在 Rust 模块回归中。可从 `summary.json` 跟踪到各用例的报告、日志和截图。[汇总入口](../scripts/acceptance/run.py) · [设置恢复](../scripts/acceptance/settings_file.py)
+### 无窗装配与取证
+
+`apps/acceptance` 启用 `acceptance-test` 后构建无窗可执行文件，并启用游戏库的同名特性以注册 BRP 所需的反射类型和观测统计。无窗入口复用生产插件和 `DemoSettings`，使用 1920×1080 的逻辑窗口、离屏渲染及 60 Hz 固定物理步。[无窗入口](../apps/acceptance/src/main.rs) · [Cargo 特性](../apps/acceptance/Cargo.toml) · [桌面设置](demo.md#桌面设置)
+
+Python 从仓库根目录启动子进程。每个用例先将场景和开关写入系统偏好目录的 `settings.toml`，再通过 BRP 核对实际加载值。子进程结束后恢复原文件的字节，原文件缺失时删除临时设置文件。失败及 `Ctrl+C` 中断的恢复流程由 Python 回归覆盖。汇总脚本依次执行各用例，同一用户的独立验收也共享设置文件。[汇总入口](../scripts/acceptance/run.py) · [设置夹具](../scripts/acceptance/settings_file.py) · [设置恢复回归](../scripts/acceptance/test_settings_file.py)
+
+脚本通过 BRP 查询生产 ECS、发送 Bevy 原生输入，并在观测到目标状态后截图。状态查询与截图分别处理，可能跨过应用更新。需要在同一道物理更新内取证时，使用 Rust 模块回归。每次运行的 `summary.json` 指向各用例的 `<suite>-acceptance.json`，后者记录场景设置、断言和证据，包括适用的日志与截图。`smoke --capture-replay` 将完整、破坏后和稳定后的三张截图另存为回放序列。[BRP 取证](../scripts/acceptance/runtime.py) · [冒烟回放](../scripts/acceptance/smoke.py)
+
+Rust 插件和 Python SDK 的依赖声明都跟踪 `bevy-acceptance-test` 的 `master` 分支。Cargo 依据 `Cargo.lock` 构建，Python 在安装时解析分支。更新其中一端后，运行相关离屏用例核对两端兼容性。[Rust 依赖](../apps/acceptance/Cargo.toml) · [Python 需求](../scripts/acceptance/requirements.txt)
+
+### 落地断裂与失支撑
+
+板式高楼的 `landing.py` 用例先移除下半部，确认上半部连成一个动态簇并完整下落，再检查接地、内部断键、成组残骸、质量守恒和动态载荷平衡。用例保存完整、自由落体、接地和断裂四个阶段的截图。[板式高楼清单](../assets/buildings/highrise_slab.destruction.json) · [离屏落地用例](../scripts/acceptance/landing.py)
+
+对应的 Rust 回归额外检查分离出同时含有楼板和墙体的连通簇，以及接触层以上的内部断键。需要记录接触求解前速度、断键面片和事件状态时，可在 PowerShell 中运行以下命令。[落地回归](../src/projectiles/tests.rs)
+
+```powershell
+$env:DESTRUCTION_LANDING_TRACE = '1'
+cargo test --locked -p bevy-destruction dropped_upper_tower_fractures_on_ground_contact -- --nocapture
+Remove-Item Env:DESTRUCTION_LANDING_TRACE
+```
+
+矩形楼的 `collapse.py` 用例按当前几何及连接图选取一条偏侧支撑路径，移除其余首层支撑。验收检查载荷导致的断键、上部成组倾倒、残余支撑与接触、保留质量和剩余结构的自重平衡。`damage.json` 保存保留支撑路径、移除碎块 ID 和预期保留质量。[倾倒用例](../scripts/acceptance/collapse.py)
+
+| 完整楼体 | 保留偏侧窄支撑 | 上部成组倾倒 |
+| --- | --- | --- |
+| ![首层支撑完整的矩形楼](images/rectangle-intact.webp) | ![移除大部分首层支撑后的矩形楼](images/rectangle-narrow-support.webp) | ![上部保持成组并开始倾转](images/rectangle-tipping.webp) |
+
+### 离屏性能
+
+`profile.py` 单独启动连续更新的离屏运行器。场景就绪后，脚本通过 BRP 读取 Bevy 虚拟时钟，收集 30 个不同更新的帧间隔，并单独记录采样经过的墙钟时间。报告记录平均值、中位数、最大值及按平均帧间隔换算的离屏帧率。比较结果时使用相同场景、构建配置、渲染设置和适配器。[性能用例](../scripts/acceptance/profile.py)

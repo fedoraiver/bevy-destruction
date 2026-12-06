@@ -16,52 +16,11 @@ cargo run --locked
 
 ### 桌面设置
 
-在系统偏好目录下创建 `settings.toml`。桌面演示启动时读取此文件。编辑设置后，按 `Esc` 打开暂停菜单，选择 **Reload** 应用设置并重置场景。
-
-| 平台 | 设置文件 |
-| --- | --- |
-| Windows | `%LOCALAPPDATA%\io.github.fedoraiver.bevy-destruction\settings.toml` |
-| Linux | `$XDG_CONFIG_HOME/io.github.fedoraiver.bevy-destruction/settings.toml`，默认 `~/.config/io.github.fedoraiver.bevy-destruction/settings.toml` |
-| macOS | `~/Library/Preferences/io.github.fedoraiver.bevy-destruction/settings.toml` |
-
-以下示例打开板式高楼，并关闭烟尘与场景交界处的深度淡出。
-
-```toml
-[demo_settings]
-scene = "buildings/highrise_slab.destruction.json"
-stress = true
-vfx = true
-detail = true
-soft_particles = false
-```
-
-缺少文件或字段时使用默认值。`scene` 填写相对 `assets/` 的 `.destruction.json` 清单路径，默认值为 `buildings/rectangle.destruction.json`。四个布尔开关默认均为 `true`，设为 `false` 可关闭对应功能。
-
-| 设置项 | 控制功能 |
-| --- | --- |
-| `stress` | 锚定结构的承载求解 |
-| `vfx` | 破坏特效 |
-| `detail` | 破口边带 |
-| `soft_particles` | 烟尘和场景交界处的深度淡出 |
+在系统偏好目录的 `settings.toml` 中选择场景和功能开关。编辑后按 `Esc`，选择 **Reload** 应用设置并重置场景。[设置路径、字段与示例](docs/demo.md#桌面设置)
 
 ### 操作
 
-| 输入 | 动作 |
-| --- | --- |
-| `WASD`、鼠标 | 移动、转向 |
-| `Space`、`Ctrl` | 沿世界竖直方向升降 |
-| `1`、`2`、`3` | 分别选择删除碎块、发射钢球、发射刚性方块 |
-| 左键 | 使用当前工具，沿准星方向操作 |
-| `0` | 切换预破碎边界 |
-| `9`、`Alt` | 切换承载率热力。开启后按住 `Alt` 查看准星处的连接载荷和接触冲量 |
-| `Tab` | 释放或锁定鼠标 |
-| `Esc` | 暂停或返回游戏。菜单提供 **Resume**、**Reload** 和 **Quit** |
-
-左下角的工具栏显示三个工具和对应数字键，并高亮当前工具。默认选中删除碎块。
-
-窗口失焦会释放鼠标。重新点击窗口时，首次点击用于恢复控制。
-
-桌面和无窗验收默认使用 1920×1080 的逻辑尺寸。
+用 `WASD` 和鼠标移动与瞄准，按 `1`、`2`、`3` 选择移除碎块、钢球或刚性方块，左键使用当前工具。按 `9` 切换承载率热力图，开启后按住 `Alt` 查看准星处的受力。[完整操作与受力诊断](docs/demo.md#操作)
 
 ## 导入自己的建筑
 
@@ -70,9 +29,11 @@ soft_particles = false
 ## 开发文档
 
 - [插件说明](docs/plugin.md)介绍资产、ECS 数据、刚体簇、自重承载、撞击断裂和受力诊断。
+- [演示说明](docs/demo.md)介绍内置场景、操作、设置、断面材质、破坏特效和受力诊断。
+- [Blender 制作工具](tools/blender/README.md)介绍建筑生成、预破碎与导出，[资产格式](tools/blender/ASSET_FORMAT.md)记录 v2 清单与 GLB 契约。
 - [开发规范](docs/development.md)覆盖 ECS 数据归属、系统调度、实体装配、模块组织和修改后的验证。多个 Git 工作树可[共享 Cargo 构建缓存](docs/development.md#共享工作树构建缓存)。
 - [测试指南](docs/testing.md)介绍如何为代码、资产及运行表现选择验证入口。
-- [在线 ECS 架构图](https://fedoraiver.github.io/bevy-destruction/)由 bevy-cicd 从桌面应用注册的调度生成。
+- bevy-cicd 根据桌面应用注册的调度和编译事实生成在线 ECS 架构图。[生成与发布流程](docs/development.md#ecs-架构站点) · [在线 ECS 架构图](https://fedoraiver.github.io/bevy-destruction/)
 
 ## 验证
 
@@ -96,7 +57,7 @@ $acceptanceExe = 'target/release/bevy-destruction-acceptance.exe'
 .\tmp\acceptance-venv\Scripts\python.exe scripts/acceptance/run.py --exe $acceptanceExe
 ```
 
-macOS 和 Linux 使用 `tmp/acceptance-venv/bin/python`，可执行文件省去 `.exe`。Python 在每个用例启动前把资产和开关写入系统偏好目录的默认 `settings.toml`，从仓库根目录启动无窗进程，并在进程退出后恢复原文件。验收脚本通过 BRP 读取 ECS、发送输入、截图并保存结果。`run.py` 默认运行 `controls`、`gameplay` 和 17 个场景组合，汇总、报告、日志和截图位于 `output/acceptance/run-*/`。
+macOS 和 Linux 使用 `tmp/acceptance-venv/bin/python`，可执行文件省去 `.exe`。`run.py` 默认运行 `controls`、`gameplay` 和 17 个场景组合，结果位于 `output/acceptance/run-*/`。[用例与取证方式](docs/testing.md#选择离屏用例)
 
 ```powershell
 .\tmp\acceptance-venv\Scripts\python.exe scripts/acceptance/gameplay.py --exe $acceptanceExe
