@@ -79,5 +79,5 @@ BREAKING CHANGE: assets must include stable bond identifiers; regenerate existin
 
 ## 4. 开发与验证
 
-- 修改 Rust 代码前阅读[开发规范](docs/development.md)和对应的[插件说明](docs/plugin.md)。
+- 修改 Rust 代码前阅读[开发规范](docs/development.md)、[Bevy ECS 开发规范](docs/bevy_ecs/README.md)首页和[破坏插件说明](docs/plugin.md)。从 ECS 首页按改动选读专题。
 - 按变更影响选择[测试指南](docs/testing.md)中的验证入口。文档变更核对实现、路径、锚点和命令。
