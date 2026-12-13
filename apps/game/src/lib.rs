@@ -33,6 +33,8 @@ mod projectiles;
 mod rim_profile;
 #[path = "../../../src/scene/mod.rs"]
 mod scene;
+#[path = "../../../src/seed.rs"]
+mod seed;
 #[path = "../../../src/settings.rs"]
 mod settings;
 #[path = "../../../src/stress/mod.rs"]

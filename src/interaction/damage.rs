@@ -9,10 +9,14 @@ use crate::{
         BondInstance, BuildingInstance, ChunkIdentity, ChunkInstance, ChunkPrimitive,
         PatchInstance, PatchOfBond, RefreshDamageDetails, RemovedChunk, chunk_primitives,
     },
+    seed::fracture_seed,
     vfx::{BreakBurst, EmissionSurface},
 };
 
-use super::{BREAK_LIMIT, BREAK_RADIUS, DamageRequest, selection::surface_distance};
+use super::{
+    BREAK_LIMIT, BREAK_RADIUS, DamageRequest, feedback::MAX_EMISSION_SURFACES,
+    selection::surface_distance,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_damage(
@@ -145,9 +149,10 @@ pub(crate) fn apply_damage(
                 .distance_squared(point)
                 .total_cmp(&center(b).distance_squared(point))
         });
-        surfaces.truncate(256);
+        surfaces.truncate(MAX_EMISSION_SURFACES);
         for id in &selected {
             let entity = instance.chunks[id];
+            // 同帧下一条射线要立即跳过该碎块，隐藏和清理网格可以等命令生效。
             chunks.get_mut(entity).unwrap().alive = false;
             commands
                 .entity(entity)
@@ -175,15 +180,14 @@ pub(crate) fn apply_damage(
         bursts.write(BreakBurst {
             point,
             normal,
-            seed: asset
-                .manifest
-                .name
-                .bytes()
-                .chain([0])
-                .chain(identity.id.bytes())
-                .fold(0xcbf29ce484222325_u64, |hash, byte| {
-                    (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-                }),
+            seed: fracture_seed(
+                asset
+                    .manifest
+                    .name
+                    .bytes()
+                    .chain([0])
+                    .chain(identity.id.bytes()),
+            ),
             material,
             removed_volume,
             exposed_area,
