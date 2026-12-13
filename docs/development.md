@@ -25,6 +25,8 @@ build-dir = "D:/build-cache/cargo-build"
 
 如需确认缓存命中，在主检出构建后，从新工作树用相同参数执行 `cargo build --locked --verbose`。Cargo 会把命中的依赖标为 `Fresh`。[Cargo 构建缓存](https://doc.rust-lang.org/cargo/reference/build-cache.html)
 
+对比不同源码版本的性能时，检查 `target/release/bevy-destruction-acceptance.d` 中本项目源码的路径，确认产物对应当前工作树。多份检出同时构建同名包时，可在各自的 PowerShell 会话中设置 `$env:CARGO_BUILD_BUILD_DIR = Join-Path $PWD 'target/cache'` 来隔离中间产物，再运行相同的 Release 构建命令。[离屏性能](testing.md#离屏性能)
+
 ## VS Code
 
 工作区配置给 Rust Analyzer 的保存检查传入 `--jobs 2`，限制 Cargo 并行编译的内存峰值。VFS 包含仓库根目录，支持跳转到游戏库通过 `#[path]` 引入的共享源码。Rust Analyzer 文件扫描和 VS Code 文件监听都排除 `tmp/`、`target/` 和 `output/`。[工作区设置](../.vscode/settings.json)

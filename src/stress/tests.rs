@@ -804,6 +804,16 @@ fn narrow_wall_jamb_transfers_the_upper_building_weight_and_moment() {
 
 #[test]
 fn bundled_graphs_converge_with_balanced_self_weight_reactions() {
+    check_bundled_graphs(0);
+}
+
+#[test]
+#[ignore = "timing run for the six bundled buildings"]
+fn profile_bundled_graphs() {
+    check_bundled_graphs(21);
+}
+
+fn check_bundled_graphs(timing_samples: usize) {
     use crate::scene::{chunk_collider, chunk_mass_properties};
 
     for file in [
@@ -840,15 +850,16 @@ fn bundled_graphs_converge_with_balanced_self_weight_reactions() {
                 (record.id.clone(), load)
             })
             .collect::<BTreeMap<_, _>>();
+        let chunks = ids(&manifest);
+        let active = bonds(&manifest);
+        let settings = SolverSettings::default();
+        let solve = || {
+            super::solve(&manifest, &chunks, &active, &loads, &settings)
+                .unwrap_or_else(|error| panic!("{file}: {error}"))
+        };
         let start = std::time::Instant::now();
-        let result = super::solve(
-            &manifest,
-            &ids(&manifest),
-            &bonds(&manifest),
-            &loads,
-            &SolverSettings::default(),
-        )
-        .unwrap_or_else(|error| panic!("{file}: {error}"));
+        let result = solve();
+        let elapsed = start.elapsed();
         println!(
             "Stress {file}: {} nodes, {} iterations, residual={:e}, max_util={:e}, elapsed={:?}",
             manifest.chunks.len(),
@@ -859,8 +870,29 @@ fn bundled_graphs_converge_with_balanced_self_weight_reactions() {
                 .values()
                 .map(|stress| stress.utilization)
                 .fold(0.0_f64, f64::max),
-            start.elapsed()
+            elapsed
         );
+        if timing_samples > 0 {
+            // Exclude input loading and the first solve. Keep timing out of the assertions.
+            let alive = chunks.iter().cloned().collect();
+            let mut solving = Vec::with_capacity(timing_samples);
+            let mut grouping = Vec::with_capacity(timing_samples);
+            for _ in 0..timing_samples {
+                let start = std::time::Instant::now();
+                std::hint::black_box(crate::structure::components(&manifest, &alive, &active));
+                grouping.push(start.elapsed());
+                let start = std::time::Instant::now();
+                std::hint::black_box(solve());
+                solving.push(start.elapsed());
+            }
+            grouping.sort_unstable();
+            solving.sort_unstable();
+            println!(
+                "Medians {file} ({timing_samples} samples): components={:?}, solve={:?}",
+                grouping[timing_samples / 2],
+                solving[timing_samples / 2]
+            );
+        }
         close(
             result
                 .reactions
