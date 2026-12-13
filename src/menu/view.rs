@@ -46,29 +46,7 @@ pub(super) fn spawn_menu(mut commands: Commands) {
                     ("Reload", MenuAction::Reload),
                     ("Quit", MenuAction::Quit),
                 ] {
-                    panel
-                        .spawn((
-                            Name::new(label),
-                            Node {
-                                min_height: px(45.0),
-                                align_items: AlignItems::Center,
-                                justify_content: JustifyContent::Center,
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgb(0.19, 0.23, 0.30)),
-                        ))
-                        .observe(
-                            move |click: On<PointerClick>, mut actions: MessageWriter<MenuAction>| {
-                                if click.button == PointerButton::Primary {
-                                    actions.write(action);
-                                }
-                            },
-                        )
-                        .with_child((
-                            Name::new(format!("{label} label")),
-                            Text::new(label),
-                            TextFont::from_font_size(24.0),
-                        ));
+                    spawn_menu_button(panel, label, action);
                 }
                 panel.spawn((
                     Name::new("Reload status"),
@@ -78,6 +56,37 @@ pub(super) fn spawn_menu(mut commands: Commands) {
                 ));
             });
         });
+}
+
+fn spawn_menu_button(panel: &mut ChildSpawnerCommands, label: &'static str, action: MenuAction) {
+    let button = panel
+        .spawn((
+            Name::new(label),
+            Node {
+                min_height: px(45.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.19, 0.23, 0.30)),
+        ))
+        .with_child((
+            Name::new(format!("{label} label")),
+            Text::new(label),
+            TextFont::from_font_size(24.0),
+        ))
+        .id();
+    panel.commands().spawn((
+        Name::new(format!("Handle {label} click")),
+        Observer::new(
+            move |click: On<PointerClick>, mut actions: MessageWriter<MenuAction>| {
+                if click.button == PointerButton::Primary {
+                    actions.write(action);
+                }
+            },
+        )
+        .with_entity(button),
+    ));
 }
 
 pub(super) fn update_menu(
