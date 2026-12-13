@@ -89,3 +89,28 @@ fn graph_does_not_depend_on_manifest_order() {
     manifest.anchors.reverse();
     assert_eq!(components(&manifest, &alive, &bonds), expected);
 }
+
+#[test]
+fn interleaved_components_ignore_missing_bonds_and_removed_anchors() {
+    let mut manifest = graph();
+    manifest.bonds.push(bond("db", "d", "b"));
+    // "ab" has no state and "bc" is broken. Neither can join the two pairs.
+    let bonds = [("ac", true), ("db", true), ("bc", false)]
+        .map(|(id, active)| (id.to_owned(), active))
+        .into();
+    let mut alive = BTreeSet::from(["a", "b", "c", "d"].map(String::from));
+    let pairs = components(&manifest, &alive, &bonds);
+    assert_eq!(pairs.len(), 2);
+    assert_eq!(pairs[0].chunks, ["a", "c"]);
+    assert!(pairs[0].anchored);
+    assert_eq!(pairs[1].chunks, ["b", "d"]);
+    assert!(!pairs[1].anchored);
+
+    alive.remove("a");
+    manifest.anchors[1].kind = "free".into();
+    let remaining = components(&manifest, &alive, &bonds);
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining[0].chunks, ["b", "d"]);
+    assert_eq!(remaining[1].chunks, ["c"]);
+    assert!(remaining.iter().all(|part| !part.anchored));
+}
