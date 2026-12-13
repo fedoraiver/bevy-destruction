@@ -2,6 +2,12 @@
 
 本页说明工作区、应用入口、代码组织和验证流程。ECS 设计与实现约定见 [Bevy ECS 开发规范](bevy_ecs/README.md)。接入物理或无窗验收功能时，按[外部插件指南](bevy_plugins/README.md)核对 [Cargo.lock](../Cargo.lock) 锁定的版本和实际启用的特性。
 
+## 开工与交付
+
+按[领域文档读取约定](domain.md)找到任务涉及的契约。修改代码、依赖或构建配置前，先查[相关工单](issue-tracker.md#开发记录)，核对已有决定和验收条件。实现过程中把影响范围或验收的决定写回工单，包括值得追溯的功能移除原因。涉及长期架构选择时，按[ADR 规则](adr/README.md)记录取舍。
+
+有对应 Issue 时，交付前将实际验证结果写回工单。无需独立跟踪时，在交付报告中说明结果。可重复使用的检查方法维护在[测试指南](testing.md)及相应主题文档。
+
 ## 工作区与应用入口
 
 根 `Cargo.toml` 管理 workspace 与共用依赖。默认成员 `apps/game` 提供 `bevy-destruction` 桌面程序和游戏库，库通过 `#[path]` 引入仓库根 `src/` 的功能模块。`apps/acceptance` 依赖该库，使用 `acceptance-test` 特性构建 `bevy-destruction-acceptance`。[工作区清单](../Cargo.toml) · [游戏包](../apps/game/Cargo.toml) · [游戏库](../apps/game/src/lib.rs) · [验收包](../apps/acceptance/Cargo.toml)
@@ -64,3 +70,6 @@ build-dir = "D:/build-cache/cargo-build"
 | 建筑破坏的运行行为、参数与跨模块执行顺序 | [破坏插件说明](plugin.md) |
 | 通用 ECS 约定、外部插件接入 | [ECS 专题](bevy_ecs/README.md) · [外部插件指南](bevy_plugins/README.md) |
 | 构建与模块组织、验证入口和取证方法 | 本页 · [测试指南](testing.md) |
+| 领域阅读路径、术语来源和上下文边界 | [领域文档读取约定](domain.md) |
+| 长期架构提案、选择理由、备选方案与替代关系 | [架构决策记录](adr/README.md) |
+| 任务范围、关键进展、本次验证结果及评审 | [任务 Issue](issue-tracker.md#开发记录) 和关联 PR，处理状态见[分诊标签](triage-labels.md) |
