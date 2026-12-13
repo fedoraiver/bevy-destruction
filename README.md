@@ -12,7 +12,7 @@ Bevy Destruction 是基于 Bevy 0.20.1 和 Avian 0.8.0 的建筑破坏插件。�
 cargo run --locked
 ```
 
-默认打开两层矩形楼。六个内置场景的清单都在 [assets/buildings/](assets/buildings/)。
+默认打开两层矩形楼。六个内置场景的清单都在 [assets/buildings/](assets/buildings/)。体验完整性能时用 `cargo run --locked --release`，测量帧率和每帧 CPU 用时见[离屏性能](docs/testing.md#离屏性能)。
 
 ### 桌面设置
 
@@ -69,6 +69,9 @@ macOS 和 Linux 使用 `tmp/acceptance-venv/bin/python`，可执行文件省去 
 .\tmp\acceptance-venv\Scripts\python.exe scripts/acceptance/landing.py --exe $acceptanceExe
 .\tmp\acceptance-venv\Scripts\python.exe scripts/acceptance/smoke.py --capture-replay --exe $acceptanceExe
 .\tmp\acceptance-venv\Scripts\python.exe scripts/acceptance/profile.py --exe $acceptanceExe
+.\tmp\acceptance-venv\Scripts\python.exe scripts/acceptance/profile.py --exe $acceptanceExe --damage
+.\tmp\acceptance-venv\Scripts\python.exe scripts/acceptance/profile.py --exe $acceptanceExe --collapse
+.\tmp\acceptance-venv\Scripts\python.exe scripts/acceptance/profile.py --exe $acceptanceExe --scene courtyard
 ```
 
 `run.py baseline` 单独运行场景矩阵。单个套件使用脚本定义的场景配置，例如 `landing.py` 加载板式高楼，`smoke.py` 加载矩形楼。可在 `Scenario` 中设置单个用例的开关，例如 `Scenario("smoke", "rectangle", vfx=False)`。[用例定义](scripts/acceptance/run.py)

@@ -76,15 +76,14 @@ pub(crate) fn update_stress(
         if instance.bounds.is_none() || instance.error.is_some() {
             continue;
         }
-        let mut initial_state = None;
-        let state = match state.as_deref_mut() {
-            Some(state) => state,
-            None => initial_state.insert(StressState::default()),
-        };
-        state.last_broken.clear();
+        if let Some(state) = &mut state
+            && !state.last_broken.is_empty()
+        {
+            state.last_broken.clear();
+        }
         let Some(asset) = assets.get(&instance.asset) else {
-            if let Some(state) = initial_state {
-                commands.entity(building).insert(state);
+            if state.is_none() {
+                commands.entity(building).insert(StressState::default());
             }
             continue;
         };
@@ -100,6 +99,20 @@ pub(crate) fn update_stress(
             gravity.0,
         );
         let local_gravity = inputs.gravity;
+        let mut initial_state = None;
+        let (state, unchanged, retry) = if let Some(state) = state {
+            let unchanged = state.inputs_current(&inputs);
+            let retry = state.cache.is_some_and(|cache| now >= cache.retry_at)
+                && state.reports.iter().any(|report| !report.valid);
+            // 复用内力时仍要推进损伤和失败重试。其余固定步避免可变解引用，
+            // 保留变更版本，让 HUD 跳过无变化的状态。
+            if unchanged && !retry && !state.requires_damage_update {
+                continue;
+            }
+            (state.into_inner(), unchanged, retry)
+        } else {
+            (initial_state.insert(StressState::default()), false, false)
+        };
         let loads = loads
             .as_deref()
             .map_or(&empty_loads, |loads| &loads.by_chunk);
@@ -111,7 +124,7 @@ pub(crate) fn update_stress(
                 .active
         };
         let mut bond_states = None;
-        let key = if state.inputs_current(&inputs) {
+        let key = if unchanged {
             state.cache.unwrap().key
         } else {
             let mut hash = std::hash::DefaultHasher::new();
@@ -133,8 +146,6 @@ pub(crate) fn update_stress(
             }
             hash.finish()
         };
-        let retry = state.reports.iter().any(|report| !report.valid)
-            && state.cache.is_some_and(|cache| now >= cache.retry_at);
         let recompute = state.cache.is_none_or(|cache| cache.key != key) || retry;
         if recompute {
             let bond_states = bond_states.get_or_insert_with(|| instance.bond_states(bond_active));

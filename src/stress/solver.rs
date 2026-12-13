@@ -66,7 +66,7 @@ impl SparseFactor {
             for block in &model.blocks[offsets[0]..offsets[1]] {
                 let j = inverse[block.column];
                 if j <= i {
-                    rows[i].insert(j, block.values);
+                    rows[i].insert(j, block.row_major());
                 }
             }
         }
@@ -232,7 +232,7 @@ pub(super) fn pcg(
         let Some(diagonal) = diagonal else {
             return invalid("Missing stiffness diagonal");
         };
-        let Some(factor) = cholesky6(model.blocks[*diagonal].values) else {
+        let Some(factor) = cholesky6(model.blocks[*diagonal].row_major()) else {
             return invalid("Non-positive local stiffness block");
         };
         factors.push(factor);

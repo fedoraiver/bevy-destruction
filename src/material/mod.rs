@@ -21,7 +21,9 @@ use bevy::{
 use bevy::mesh::VertexAttributeValues;
 
 use surface_mesh::release_surface_meshes;
-pub(crate) use surface_mesh::{SurfaceMeshCache, cached_surface_mesh, surface_coordinates};
+pub(crate) use surface_mesh::{
+    SurfaceMeshCache, append_fracture, cached_surface_mesh, surface_coordinates,
+};
 
 pub type BuildingMaterial = ExtendedMaterial<StandardMaterial, BuildingSurface>;
 
@@ -166,6 +168,27 @@ pub fn building_material(
             ..default()
         },
     }
+}
+
+/// The shader supplies color, roughness and metallic per face. Only combine ordinary
+/// opaque surfaces when the other lighting and rasterization inputs agree.
+pub(crate) fn compatible_surfaces(exterior: &GltfMaterial, fracture: &GltfMaterial) -> bool {
+    [exterior, fracture].into_iter().all(|material| {
+        material.alpha_mode == AlphaMode::Opaque
+            && !material.unlit
+            && material.emissive_texture.is_none()
+            && material.occlusion_texture.is_none()
+            && material.specular_transmission == 0.0
+            && material.thickness == 0.0
+            && material.clearcoat == 0.0
+            && material.anisotropy_strength == 0.0
+    }) && exterior.double_sided == fracture.double_sided
+        && exterior.cull_mode == fracture.cull_mode
+        && exterior.emissive == fracture.emissive
+        && exterior.reflectance == fracture.reflectance
+        && exterior.specular_tint == fracture.specular_tint
+        && exterior.ior == fracture.ior
+        && exterior.uv_transform == fracture.uv_transform
 }
 
 pub fn rim_material(material_id: &str) -> BuildingMaterial {

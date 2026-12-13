@@ -1,4 +1,4 @@
-use super::geometry_cache::prepare_surface_masks;
+use super::geometry_cache::{SurfaceSource, prepare_surface_masks};
 use super::*;
 use crate::{asset::ChunkRecord, fracture_detail::RimEdge};
 use bevy::{ecs::relationship::RelationshipTarget, mesh::VertexAttributeValues};
@@ -79,7 +79,15 @@ fn source_masks_share_asset_buffers_and_keep_exact_source_geometry() {
             .transformed_by(local),
     );
     let original = mesh_triangles(meshes.get(&source).unwrap()).unwrap();
-    let sources = || [(0, source.id(), record.transform(), record.id.as_str())];
+    let sources = || {
+        [SurfaceSource {
+            index: 0,
+            chunk: &record.id,
+            transform: record.transform(),
+            exterior: source.id(),
+            fracture: None,
+        }]
+    };
     let prepared = prepare_surface_masks(
         &mut cache,
         mask_asset(1),
@@ -128,12 +136,17 @@ fn source_masks_share_asset_buffers_and_keep_exact_source_geometry() {
     }
 }
 
-#[test]
-fn contact_geometry_cache_evicts_only_removed_or_modified_asset_domains() {
+fn geometry_cache_app() -> App {
     let mut app = App::new();
     app.init_resource::<GeometryCache>()
         .add_message::<AssetEvent<DestructibleAsset>>()
         .add_systems(Update, release_geometry_cache);
+    app
+}
+
+#[test]
+fn contact_geometry_cache_evicts_only_removed_or_modified_asset_domains() {
+    let mut app = geometry_cache_app();
     {
         let mut cache = app.world_mut().resource_mut::<GeometryCache>();
         for asset in [mask_asset(1), mask_asset(2)] {
@@ -142,6 +155,7 @@ fn contact_geometry_cache_evicts_only_removed_or_modified_asset_domains() {
                 asset,
                 SurfaceMasks {
                     meshes: BTreeMap::new(),
+                    combined_chunks: default(),
                     buffer: Handle::default(),
                 },
             );
@@ -159,6 +173,56 @@ fn contact_geometry_cache_evicts_only_removed_or_modified_asset_domains() {
     app.update();
     let cache = app.world().resource::<GeometryCache>();
     assert!(cache.patches.is_empty() && cache.surface_masks.is_empty());
+}
+
+#[test]
+fn modified_asset_rechecks_surface_compatibility_without_changing_live_meshes() {
+    let mut app = geometry_cache_app();
+    let asset = mask_asset(1);
+    let mut meshes = Assets::<Mesh>::default();
+    let mut buffers = Assets::<ShaderBuffer>::default();
+    let exterior = meshes.add(Cuboid::from_length(1.0));
+    let fracture = meshes.add(Cuboid::from_length(0.5));
+    let mut prepare = |app: &mut App, meshes: &mut Assets<Mesh>| {
+        let mut cache = app.world_mut().resource_mut::<GeometryCache>();
+        let masks = prepare_surface_masks(
+            &mut cache,
+            asset,
+            [SurfaceSource {
+                index: 0,
+                chunk: "a",
+                transform: Transform::IDENTITY,
+                exterior: exterior.id(),
+                fracture: Some(fracture.id()),
+            }],
+            &[],
+            meshes,
+            &mut buffers,
+        )
+        .unwrap();
+        (
+            masks.meshes[&(0, exterior.id())].clone(),
+            masks.combined_chunks.contains(&0),
+        )
+    };
+    let (old, combined) = prepare(&mut app, &mut meshes);
+    assert!(combined);
+    let original = mesh_triangles(meshes.get(&exterior).unwrap()).unwrap();
+    let mut expected = original.clone();
+    expected.extend(mesh_triangles(meshes.get(&fracture).unwrap()).unwrap());
+
+    meshes
+        .get_mut(&fracture)
+        .unwrap()
+        .remove_attribute(Mesh::ATTRIBUTE_NORMAL);
+    app.world_mut()
+        .write_message(AssetEvent::Modified { id: asset });
+    app.update();
+    let (new, combined) = prepare(&mut app, &mut meshes);
+    assert!(!combined);
+    assert_ne!(old, new);
+    assert_eq!(mesh_triangles(meshes.get(&old).unwrap()).unwrap(), expected);
+    assert_eq!(mesh_triangles(meshes.get(&new).unwrap()).unwrap(), original);
 }
 
 fn detail_app() -> App {
@@ -243,6 +307,65 @@ fn remove_chunk(world: &mut World, root: Entity, id: &str) {
     let entity = world.get::<BuildingInstance>(root).unwrap().chunks[id];
     world.get_mut::<ChunkInstance>(entity).unwrap().alive = false;
     world.entity_mut(root).insert(RefreshDamageDetails);
+}
+
+#[test]
+fn hint_refreshes_on_damage_stress_removal_and_reload() {
+    use crate::{menu::PendingReload, physics::NeedsClusterRebuild, stress_runtime::StressState};
+
+    let mut app = App::new();
+    app.add_systems(Update, update_hint);
+    let root = spawn_instance(app.world_mut(), shared_patches());
+    app.world_mut()
+        .get_mut::<BuildingInstance>(root)
+        .unwrap()
+        .bounds = Some(BuildingBounds {
+        min: Vec3::ZERO,
+        max: Vec3::ONE,
+    });
+    app.world_mut()
+        .entity_mut(root)
+        .insert(StressState::default());
+    let hint = app.world_mut().spawn((Text::default(), setup::Hint)).id();
+    let mut next = BuildingInstance::pending(Handle::default());
+    next.error = Some("test failure".into());
+    let replacement = app
+        .world_mut()
+        .spawn((
+            next,
+            PendingReload {
+                settings: DemoSettings::default(),
+            },
+        ))
+        .id();
+    app.update();
+    let text = app.world().get::<Text>(hint).unwrap();
+    assert!(text.0.contains("3/3 chunks"));
+    assert!(text.0.contains("Stress:"));
+
+    remove_chunk(app.world_mut(), root, "b");
+    app.world_mut().entity_mut(root).insert(NeedsClusterRebuild);
+    app.update();
+    assert!(
+        app.world()
+            .get::<Text>(hint)
+            .unwrap()
+            .0
+            .contains("2/3 chunks")
+    );
+    app.world_mut().entity_mut(root).remove::<StressState>();
+    app.update();
+    assert!(!app.world().get::<Text>(hint).unwrap().0.contains("Stress:"));
+
+    app.world_mut().despawn(root);
+    app.world_mut()
+        .entity_mut(replacement)
+        .remove::<PendingReload>();
+    app.update();
+    assert_eq!(
+        app.world().get::<Text>(hint).unwrap().0,
+        "Building error: test failure"
+    );
 }
 
 fn detail_entity(world: &World, chunk: Entity) -> Option<Entity> {

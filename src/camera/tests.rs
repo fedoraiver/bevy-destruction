@@ -50,11 +50,21 @@ fn controller_frame(app: &mut App) {
 }
 
 #[test]
-fn stable_capture_does_not_mark_controls_cursor_or_crosshair_changed() {
-    let (mut app, window, _, crosshair) = controller_app();
+fn stable_capture_and_idle_flight_leave_change_ticks_unchanged() {
+    let (mut app, window, camera, crosshair) = controller_app();
     controller_frame(&mut app);
     let ticks = |world: &World| {
         (
+            world
+                .entity(camera)
+                .get_ref::<Transform>()
+                .unwrap()
+                .last_changed(),
+            world
+                .entity(camera)
+                .get_ref::<FreeCamera>()
+                .unwrap()
+                .last_changed(),
             world.resource_ref::<CameraControl>().last_changed(),
             world
                 .entity(window)

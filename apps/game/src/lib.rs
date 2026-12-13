@@ -46,7 +46,11 @@ mod structure;
 #[path = "../../../src/vfx/mod.rs"]
 mod vfx;
 
-use bevy::prelude::*;
+use bevy::{
+    ecs::schedule::SingleThreadedExecutor,
+    prelude::*,
+    render::{Render, RenderApp},
+};
 
 #[cfg(test)]
 #[path = "../../../src/test_fixtures.rs"]
@@ -109,6 +113,29 @@ impl Plugin for DemoPlugin {
                 ProjectilePlugin,
                 PauseMenuPlugin,
             ));
+        configure_demo_schedules(app);
+        if app.is_plugin_added::<bevy::winit::WinitPlugin>() {
+            app.add_systems(Last, menu::update_pause_redraw);
+        }
+    }
+}
+
+/// The demo has many short systems and frequent ordering barriers. Run each schedule
+/// on its owning thread, keeping pipelined rendering and parallel work inside systems.
+fn configure_demo_schedules(app: &mut App) {
+    let serial = |schedule: &mut Schedule| {
+        schedule.set_executor(SingleThreadedExecutor::new());
+    };
+    app.edit_schedule(PreUpdate, serial)
+        .edit_schedule(Update, serial)
+        .edit_schedule(PostUpdate, serial)
+        .edit_schedule(FixedFirst, serial)
+        .edit_schedule(FixedPreUpdate, serial)
+        .edit_schedule(FixedUpdate, serial)
+        .edit_schedule(FixedPostUpdate, serial)
+        .edit_schedule(FixedLast, serial);
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.edit_schedule(Render, serial);
     }
 }
 

@@ -77,6 +77,70 @@ fn positions(mesh: &Mesh) -> &Vec<[f32; 3]> {
     values
 }
 
+#[test]
+fn combined_surfaces_keep_both_triangle_streams_and_distinguish_contact_headers() {
+    use crate::asset::mesh_triangles;
+
+    let transform = Transform::from_xyz(1.0, -3.0, 4.0).with_rotation(Quat::from_rotation_y(0.75));
+    for (outer_indexed, inner_indexed) in
+        [(true, true), (false, true), (true, false), (false, false)]
+    {
+        let mut outer = surface_coordinates(Mesh::from(Cuboid::from_length(1.0)), transform);
+        let mut inner = Mesh::from(Cuboid::from_length(0.5));
+        if !outer_indexed {
+            outer.duplicate_vertices();
+        }
+        if !inner_indexed {
+            inner.duplicate_vertices();
+        }
+        let Some(VertexAttributeValues::Float32x2(headers)) =
+            outer.attribute_mut(Mesh::ATTRIBUTE_UV_1)
+        else {
+            panic!()
+        };
+        for uv in headers {
+            uv[1] = 33.0;
+        }
+        let outer_count = outer.count_vertices();
+        let mut expected = mesh_triangles(&outer).unwrap();
+        expected.extend(mesh_triangles(&inner).unwrap());
+        assert!(append_fracture(&mut outer, &inner, transform));
+        assert_eq!(mesh_triangles(&outer).unwrap(), expected);
+        assert!(inner.attribute(Mesh::ATTRIBUTE_UV_1).is_none());
+        let Some(VertexAttributeValues::Float32x2(z)) = outer.attribute(Mesh::ATTRIBUTE_UV_1)
+        else {
+            panic!()
+        };
+        assert!(z[..outer_count].iter().all(|uv| uv[1] == 33.0));
+        assert!(z[outer_count..].iter().all(|uv| uv[1] == -1.0));
+        for (&position, rest) in positions(&outer).iter().zip(coordinates(&outer)) {
+            assert_eq!(transform.transform_point(position.into()), rest);
+        }
+    }
+}
+
+#[test]
+fn incompatible_layout_or_raster_state_keeps_separate_primitives() {
+    let mut outer = surface_coordinates(Mesh::from(Cuboid::from_length(1.0)), Transform::IDENTITY);
+    let mut inner = Mesh::from(Cuboid::from_length(0.5));
+    inner.remove_attribute(Mesh::ATTRIBUTE_NORMAL);
+    let original = positions(&outer).clone();
+    assert!(!append_fracture(&mut outer, &inner, Transform::IDENTITY));
+    assert_eq!(positions(&outer), &original);
+    let base = GltfMaterial::default();
+    let mut other = GltfMaterial {
+        base_color: Color::BLACK,
+        metallic: 0.8,
+        ..default()
+    };
+    assert!(compatible_surfaces(&base, &other));
+    other.alpha_mode = AlphaMode::Blend;
+    assert!(!compatible_surfaces(&base, &other));
+    other.alpha_mode = AlphaMode::Opaque;
+    other.cull_mode = None;
+    assert!(!compatible_surfaces(&base, &other));
+}
+
 fn coordinates(mesh: &Mesh) -> Vec<Vec3> {
     let Some(VertexAttributeValues::Float32x2(xy)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
         panic!("surface xy coordinates");

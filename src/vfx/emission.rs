@@ -209,14 +209,6 @@ pub(super) fn spawn_bursts(
     cameras: Query<(&Transform, Option<&Projection>), With<DemoCamera>>,
 ) {
     let started = Instant::now();
-    let mut residents = particles
-        .iter()
-        .map(|(entity, particle, _)| Resident::new(entity, particle))
-        .collect::<Vec<_>>();
-    let mut counts = [0; 4];
-    for resident in &residents {
-        counts[resident.layer.index()] += 1;
-    }
     let fallback_camera = Transform::from_xyz(0.0, 0.0, 8.0);
     let (camera, projection) = cameras.single().unwrap_or((&fallback_camera, None));
     let camera_position = camera.translation;
@@ -227,13 +219,26 @@ pub(super) fn spawn_bursts(
         .sum::<f32>();
     stats.estimated_coverage = coverage;
     stats.peak_estimated_coverage = stats.peak_estimated_coverage.max(coverage);
-    let incoming = bursts.read();
-    let feedback_share = (LAYER_LIMITS[Layer::Impact.index()] / incoming.len().max(1)).max(1);
-    for burst in incoming {
-        stats.received += 1;
-        if !settings.enabled {
-            continue;
-        }
+    let burst_count = bursts.len();
+    stats.received += burst_count as u64;
+    if burst_count == 0 || !settings.enabled {
+        // Disabled effects still consume their messages so they cannot replay on resume.
+        bursts.clear();
+        stats.emit_cpu_ms = started.elapsed().as_secs_f32() * 1000.0;
+        stats.max_emit_cpu_ms = stats.max_emit_cpu_ms.max(stats.emit_cpu_ms);
+        return;
+    }
+    // The resident list only participates in budget allocation for new bursts.
+    let mut residents = particles
+        .iter()
+        .map(|(entity, particle, _)| Resident::new(entity, particle))
+        .collect::<Vec<_>>();
+    let mut counts = [0; 4];
+    for resident in &residents {
+        counts[resident.layer.index()] += 1;
+    }
+    let feedback_share = (LAYER_LIMITS[Layer::Impact.index()] / burst_count).max(1);
+    for burst in bursts.read() {
         let distance = camera_position.distance(burst.point);
         let distance_lod: f32 = if distance > 45.0 {
             0.25

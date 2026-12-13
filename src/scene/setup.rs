@@ -66,20 +66,34 @@ pub(super) fn setup(mut commands: Commands, server: Res<AssetServer>, settings: 
         .insert(Hint);
 }
 
+#[allow(clippy::type_complexity)]
 pub(super) fn update_hint(
     instances: Query<
         (
-            &BuildingInstance,
-            Option<&crate::stress_runtime::StressState>,
+            Entity,
+            Ref<BuildingInstance>,
+            Option<Ref<crate::stress_runtime::StressState>>,
         ),
         Without<PendingReload>,
     >,
     chunks: Query<&ChunkInstance>,
     mut hints: Query<&mut Text, With<Hint>>,
+    mut previous: Local<Option<(Entity, bool)>>,
 ) {
-    let Some((instance, stress)) = instances.iter().next() else {
+    let Some((building, instance, stress)) = instances.iter().next() else {
+        *previous = None;
         return;
     };
+    // Reload may switch to a previously hidden building without changing its data.
+    let source = (building, stress.is_some());
+    if *previous == Some(source)
+        && !instance.is_changed()
+        && !stress.as_ref().is_some_and(|state| state.is_changed())
+        && !hints.iter_mut().any(|hint| hint.is_added())
+    {
+        return;
+    }
+    *previous = Some(source);
     let mut text = if let Some(error) = &instance.error {
         format!("Building error: {error}")
     } else if instance.bounds.is_some() {

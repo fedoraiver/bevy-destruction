@@ -121,6 +121,8 @@ def scenarios(options):
             return [Scenario("controls", "rectangle"), Scenario("gameplay", "rectangle"), *baseline]
         return baseline
     scene = BASELINE_SCENES.get(options.suite, ("rectangle",))[0]
+    if options.suite == "profile" and options.scene:
+        scene = options.scene
     return [baseline_scenario(options.suite, scene)]
 
 
@@ -156,6 +158,13 @@ def parse_args(suite=None, argv=None):
         )
     else:
         parser.set_defaults(suite=suite)
+    if suite in (None, "profile"):
+        parser.add_argument("--scene", choices=SCENES, help="Scene for profile (default rectangle)")
+        action = parser.add_mutually_exclusive_group()
+        action.add_argument("--damage", action="store_true",
+                            help="Profile a native wall removal in the rectangle scene")
+        action.add_argument("--collapse", action="store_true",
+                            help="Profile loss of support and collapse in the rectangle scene")
     parser.add_argument("--exe", type=Path, default=ROOT / "target" / "debug" / BINARY)
     parser.add_argument("--output", type=Path, default=ROOT / "output" / "acceptance")
     parser.add_argument("--port", type=int, default=PORT)
@@ -168,6 +177,11 @@ def parse_args(suite=None, argv=None):
         parser.error("--timeout must be finite and positive")
     if args.capture_replay and args.suite != "smoke":
         parser.error("--capture-replay requires the smoke suite")
+    if suite in (None, "profile"):
+        if args.suite != "profile" and (args.scene or args.damage or args.collapse):
+            parser.error("--scene, --damage and --collapse require the profile suite")
+        if (args.damage or args.collapse) and args.scene not in (None, "rectangle"):
+            parser.error("--damage and --collapse require the rectangle scene")
     args.exe = args.exe.resolve()
     args.output = args.output.resolve()
     return args
@@ -192,10 +206,21 @@ def main(suite=None):
         }
         if scenario.suite == "profile" and report["passed"]:
             evidence = report["checks"]["profile"]["evidence"]
-            fps = evidence["offscreen_fps"]
-            samples = evidence["wall_frame"]["samples"]
-            result.update(offscreen_fps=fps, samples=samples)
-            print(f"Offscreen FPS {fps:.2f} over {samples} wall-clock frame samples", flush=True)
+            frames = evidence["wall_frame"]
+            result.update(
+                workload=evidence["workload"],
+                offscreen_fps=evidence["offscreen_fps"],
+                samples=frames["samples"],
+                p95_ms=frames["p95_ms"],
+                p99_ms=frames["p99_ms"],
+                cpu_ms_per_frame=evidence["cpu_ms_per_frame"],
+                removed_chunks=evidence.get("removed_chunks", 0),
+            )
+            print(
+                f"Offscreen FPS {result['offscreen_fps']:.2f} over {result['samples']} consecutive frames, "
+                f"p95 {result['p95_ms']:.2f} ms, CPU {result['cpu_ms_per_frame']:.2f} ms/frame",
+                flush=True,
+            )
         results.append(result)
         if report.get("error") == "KeyboardInterrupt":
             break

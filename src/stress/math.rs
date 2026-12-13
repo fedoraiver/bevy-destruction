@@ -64,31 +64,95 @@ pub(super) fn mul6(a: M6, b: V6) -> V6 {
 pub(super) fn transpose_mul_vec6(a: M6, b: V6) -> V6 {
     std::array::from_fn(|i| (0..6).map(|j| a[j][i] * b[j]).sum())
 }
-pub(super) fn mulm6(a: M6, b: M6) -> M6 {
-    std::array::from_fn(|i| std::array::from_fn(|j| (0..6).map(|k| a[i][k] * b[k][j]).sum()))
+
+/// Block form of the interface Jacobian: [sign I, arm; 0, spin I].
+pub(super) struct Jacobian {
+    sign: f64,
+    arm: M3,
+    spin: f64,
 }
-pub(super) fn transpose_mul6(a: M6, b: M6) -> M6 {
-    std::array::from_fn(|i| std::array::from_fn(|j| (0..6).map(|k| a[k][i] * b[k][j]).sum()))
-}
-pub(super) fn add_m6(a: &mut M6, b: M6) {
-    for i in 0..6 {
-        for j in 0..6 {
-            a[i][j] += b[i][j];
+
+impl Jacobian {
+    pub(super) fn new(offset: V3, sign: f64, length_scale: f64) -> Self {
+        Self {
+            sign,
+            arm: skew3(offset.map(|value| -sign * value / length_scale)),
+            spin: sign / length_scale,
         }
+    }
+
+    pub(super) fn accumulate(&self, sum: &mut [Compensated; 6], high: &V6, low: Option<&V6>) {
+        for axis in 0..3 {
+            // Multiplication by the endpoint sign is exact.
+            sum[axis].add(self.sign * high[axis]);
+            if let Some(low) = low {
+                sum[axis].add(self.sign * low[axis]);
+            }
+            for (j, &coefficient) in self.arm[axis].iter().enumerate() {
+                if coefficient != 0.0 {
+                    sum[axis].product(coefficient, high[j + 3]);
+                    if let Some(low) = low {
+                        sum[axis].product(coefficient, low[j + 3]);
+                    }
+                }
+            }
+            sum[axis + 3].product(self.spin, high[axis + 3]);
+            if let Some(low) = low {
+                sum[axis + 3].product(self.spin, low[axis + 3]);
+            }
+        }
+    }
+
+    pub(super) fn transpose_mul(&self, traction: V6) -> V6 {
+        let [x, y, z, rx, ry, rz] = traction;
+        let [a, b, c] = scale3([x, y, z], self.sign);
+        let [d, e, f] = add3(
+            mul3(transpose3(self.arm), [x, y, z]),
+            scale3([rx, ry, rz], self.spin),
+        );
+        [a, b, c, d, e, f]
     }
 }
 
-pub(super) fn jacobian(offset: V3, sign: f64, length_scale: f64) -> M6 {
-    let mut matrix = [[0.0; 6]; 6];
-    let skew = skew3(offset);
-    for i in 0..3 {
-        matrix[i][i] = sign;
-        matrix[i + 3][i + 3] = sign / length_scale;
-        for j in 0..3 {
-            matrix[i][j + 3] = -sign * skew[i][j] / length_scale;
+pub(super) struct PatchStiffness {
+    pub(super) translation: M3,
+    pub(super) rotation: M3,
+}
+
+impl PatchStiffness {
+    pub(super) fn traction(&self, deformation: V6) -> V6 {
+        let [x, y, z, rx, ry, rz] = deformation;
+        let [a, b, c] = mul3(self.translation, [x, y, z]);
+        let [d, e, f] = mul3(self.rotation, [rx, ry, rz]);
+        [a, b, c, d, e, f]
+    }
+
+    /// Accumulate J_i^T diag(T, R) J_j. T is symmetric, so both coupling blocks
+    /// use the same two products T * arm. Keep the original order within each dot product.
+    pub(super) fn assemble(
+        &self,
+        endpoints: [(Option<usize>, &Jacobian); 2],
+        rows: &mut [std::collections::BTreeMap<usize, M6>],
+    ) {
+        let coupling = endpoints.map(|(_, jacobian)| mulm3(self.translation, jacobian.arm));
+        for (i, (row, left)) in endpoints.into_iter().enumerate() {
+            let Some(row) = row else { continue };
+            for (j, (column, right)) in endpoints.into_iter().enumerate() {
+                let Some(column) = column else { continue };
+                let block = rows[row].entry(column).or_insert([[0.0; 6]; 6]);
+                let bending = mulm3(transpose3(left.arm), coupling[j]);
+                for r in 0..3 {
+                    for c in 0..3 {
+                        block[r][c] += left.sign * right.sign * self.translation[r][c];
+                        block[r][c + 3] += left.sign * coupling[j][r][c];
+                        block[r + 3][c] += right.sign * coupling[i][c][r];
+                        block[r + 3][c + 3] +=
+                            bending[r][c] + left.spin * (self.rotation[r][c] * right.spin);
+                    }
+                }
+            }
         }
     }
-    matrix
 }
 
 #[derive(Clone, Copy, Default)]

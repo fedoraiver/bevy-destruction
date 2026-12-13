@@ -20,6 +20,10 @@
 | [桌面启动](../apps/game/src/main.rs) | 在 `build_app()` 返回后安装 [DemoSettingsPlugin](../src/settings.rs)，读取用户设置并应用承载与特效开关。 |
 | [无窗验收](../apps/acceptance/src/main.rs) | 先安装验收插件和运行器，再配置逻辑窗口、禁用 `WinitPlugin` 并注册相机所需组件。依次安装 `DemoSettingsPlugin` 和 `DemoPlugin`，让业务插件初始化时保留验收设置。 |
 
+`DemoPlugin` 在装配业务插件后统一调用 `configure_demo_schedules`。演示中有大量短系统和显式顺序约束，`PreUpdate`、`Update`、`PostUpdate`、`FixedFirst` 到 `FixedLast` 的五个固定调度及渲染子应用的 `Render` 各自在所属线程顺序执行，减少线程唤醒和同步开销。Bevy 任务池、渲染流水线和系统内部的并行工作仍然启用。系统之间的先后关系仍需[显式声明](bevy_ecs/scheduling.md#声明依赖)。独立使用业务插件时由宿主选择执行器。加入能并行执行的重型系统后，用相同构建和场景复测调度选择。[执行器配置](../apps/game/src/lib.rs) · [离屏性能](testing.md#离屏性能)
+
+`DemoPlugin` 仅在已安装 `WinitPlugin` 时向 `Last` 注册[暂停菜单刷新](demo.md#暂停菜单)。无窗入口自行选择运行器，只有[性能用例](testing.md#离屏性能)会注册帧间隔采样。
+
 桌面和无窗程序都把启动工作目录下的 `assets/` 解析为绝对路径。Python 验收从仓库根目录启动子进程，Cargo 从 `apps/game` 运行游戏库测试。测试在运行时读取仓库资产时通过 `../../assets` 定位。`include_str!` 等编译期嵌入路径相对于声明所在的源码文件。移动读取资产的代码和夹具时，核对这两类路径。[Python 启动配置](../scripts/acceptance/run.py) · [测试资产入口](../src/test_fixtures.rs) · [编译期嵌入示例](../src/projectiles/tests.rs)
 
 默认开发构建为 `bevy-destruction`、`avian3d` 和 `parry3d` 使用 `opt-level = 2`，以降低结构求解和碰撞开销，并保留开发构建的调试信息与断言。[开发构建配置](../Cargo.toml)
@@ -36,6 +40,8 @@ build-dir = "D:/build-cache/cargo-build"
 在各工作树根目录运行 `cargo metadata --locked --no-deps --format-version 1`。输出中的 `build_directory` 应为同一个路径，`target_directory` 应指向当前工作树的 `target/`，桌面与无窗验收的可执行文件构建后都保存在这里。工具链、目标平台、构建模式、特性和编译参数一致时，Cargo 会复用匹配的依赖产物。并行构建可能等待共享目录锁，直接运行 `cargo clean` 会清除共享缓存。[Cargo 目录配置](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir) · [Cargo 清理实现](https://doc.rust-lang.org/stable/nightly-rustc/src/cargo/ops/cargo_clean.rs.html)
 
 如需确认缓存命中，在主检出构建后，从新工作树用相同参数执行 `cargo build --locked --verbose`。Cargo 会把命中的依赖标为 `Fresh`。[Cargo 构建缓存](https://doc.rust-lang.org/cargo/reference/build-cache.html)
+
+对比不同源码版本的性能时，检查 `target/release/bevy-destruction-acceptance.d` 中本项目源码的路径，确认产物对应当前工作树。多份检出同时构建同名包时，可在各自的 PowerShell 会话中设置 `$env:CARGO_BUILD_BUILD_DIR = Join-Path $PWD 'target/cache'` 来隔离中间产物，再运行相同的 Release 构建命令。[离屏性能](testing.md#离屏性能)
 
 ## VS Code
 

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use bevy::prelude::*;
+use bevy::{platform::collections::HashMap, prelude::*};
 
 use crate::asset::Manifest;
 
@@ -15,42 +15,52 @@ pub fn components(
     alive: &BTreeSet<String>,
     bonds: &BTreeMap<String, bool>,
 ) -> Vec<Component> {
-    let mut neighbors: BTreeMap<&str, BTreeSet<&str>> = alive
+    let indices: HashMap<&str, usize> = alive
         .iter()
-        .map(|id| (id.as_str(), BTreeSet::new()))
+        .enumerate()
+        .map(|(index, id)| (id.as_str(), index))
         .collect();
+    let mut parents: Vec<_> = (0..alive.len()).collect();
     for bond in &manifest.bonds {
-        if bonds.get(&bond.id) == Some(&true) && alive.contains(&bond.a) && alive.contains(&bond.b)
+        if bonds.get(&bond.id) == Some(&true)
+            && let (Some(&a), Some(&b)) =
+                (indices.get(bond.a.as_str()), indices.get(bond.b.as_str()))
         {
-            neighbors.get_mut(bond.a.as_str()).unwrap().insert(&bond.b);
-            neighbors.get_mut(bond.b.as_str()).unwrap().insert(&bond.a);
+            let a = root(&mut parents, a);
+            let b = root(&mut parents, b);
+            parents[a] = b;
         }
     }
-    let anchors: BTreeSet<&str> = manifest
-        .anchors
-        .iter()
-        .filter(|anchor| anchor.kind == "fixed")
-        .map(|anchor| anchor.chunk.as_str())
-        .collect();
-    let mut remaining: BTreeSet<&str> = alive.iter().map(String::as_str).collect();
+    // The ordered live IDs determine both component and member order, regardless of union order.
+    let mut groups = vec![None; alive.len()];
     let mut components = Vec::new();
-    while let Some(first) = remaining.pop_first() {
-        let mut pending = vec![first];
-        let mut chunks = Vec::new();
-        let mut anchored = false;
-        while let Some(id) = pending.pop() {
-            chunks.push(id.to_owned());
-            anchored |= anchors.contains(id);
-            for &neighbor in &neighbors[id] {
-                if remaining.remove(neighbor) {
-                    pending.push(neighbor);
-                }
-            }
+    for (index, id) in alive.iter().enumerate() {
+        let group = groups[root(&mut parents, index)].get_or_insert_with(|| {
+            components.push(Component {
+                chunks: Vec::new(),
+                anchored: false,
+            });
+            components.len() - 1
+        });
+        components[*group].chunks.push(id.clone());
+    }
+    for anchor in &manifest.anchors {
+        if anchor.kind == "fixed"
+            && let Some(&index) = indices.get(anchor.chunk.as_str())
+        {
+            let group = groups[root(&mut parents, index)].unwrap();
+            components[group].anchored = true;
         }
-        chunks.sort();
-        components.push(Component { chunks, anchored });
     }
     components
+}
+
+fn root(parents: &mut [usize], mut index: usize) -> usize {
+    while parents[index] != index {
+        parents[index] = parents[parents[index]];
+        index = parents[index];
+    }
+    index
 }
 
 pub fn inherited_velocity(

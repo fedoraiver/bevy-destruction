@@ -90,6 +90,9 @@ pub(crate) fn move_camera(
         movement: keyboard_movement(&keys),
         mouse: mouse.delta,
     };
+    if input.mouse == Vec2::ZERO && input.movement == Vec3::ZERO {
+        return;
+    }
     for (mut transform, mut camera) in &mut cameras {
         if camera.initialized {
             apply_flight(&mut transform, &mut camera, input, time.delta_secs());

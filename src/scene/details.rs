@@ -285,11 +285,13 @@ pub(super) fn detail_lod(
         return;
     };
     for (transform, mut visibility) in &mut details {
-        let distance = transform.translation().distance(camera.translation());
-        if distance > 28.0 {
-            *visibility = Visibility::Hidden;
-        } else if distance < 24.0 {
-            *visibility = Visibility::Inherited;
+        let distance_squared = transform
+            .translation()
+            .distance_squared(camera.translation());
+        if distance_squared > 28.0 * 28.0 {
+            visibility.set_if_neq(Visibility::Hidden);
+        } else if distance_squared < 24.0 * 24.0 {
+            visibility.set_if_neq(Visibility::Inherited);
         }
     }
 }

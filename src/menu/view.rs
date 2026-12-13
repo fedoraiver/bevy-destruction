@@ -1,6 +1,9 @@
+use std::time::Duration;
+
 use bevy::{
     picking::{events::PointerClick, pointer::PointerButton},
     prelude::*,
+    winit::{UpdateMode, WinitSettings},
 };
 
 use super::{MenuAction, PauseMenu};
@@ -10,6 +13,25 @@ pub(super) struct MenuRoot;
 
 #[derive(Component)]
 pub(super) struct Status;
+
+/// Keep responding to window events while the desktop menu is idle. Loading a
+/// replacement scene needs the normal update rate for asset preparation.
+pub(crate) fn update_pause_redraw(
+    menu: Res<PauseMenu>,
+    mut settings: ResMut<WinitSettings>,
+    mut previous: Local<Option<WinitSettings>>,
+) {
+    if menu.open && menu.candidate.is_none() {
+        if previous.is_none() {
+            *previous = Some(settings.clone());
+            let idle = UpdateMode::reactive_low_power(Duration::from_millis(100));
+            settings.focused_mode = idle;
+            settings.unfocused_mode = idle;
+        }
+    } else if let Some(saved) = previous.take() {
+        *settings = saved;
+    }
+}
 
 pub(super) fn spawn_menu(mut commands: Commands) {
     commands

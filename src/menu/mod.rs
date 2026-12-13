@@ -12,6 +12,7 @@ use crate::{camera, scene};
 use input::read_menu_input;
 pub(crate) use reload::PendingReload;
 use reload::complete_reload;
+pub(crate) use view::update_pause_redraw;
 use view::{spawn_menu, update_menu};
 
 pub struct PauseMenuPlugin;

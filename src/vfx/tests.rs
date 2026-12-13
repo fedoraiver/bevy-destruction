@@ -99,6 +99,28 @@ fn shared_dust_material_preserves_instance_data_across_reuse_and_removal() {
 }
 
 #[test]
+fn delayed_dust_leaves_the_gpu_buffer_unchanged_until_emission() {
+    let mut app = app();
+    app.world_mut().write_message(burst(42));
+    app.update();
+    let buffer_tick = |world: &World| world.resource_ref::<Assets<ShaderBuffer>>().last_changed();
+    let before = buffer_tick(app.world());
+    for mut particle in app
+        .world_mut()
+        .query::<&mut Particle>()
+        .iter_mut(app.world_mut())
+    {
+        particle.age = -0.025;
+    }
+    app.update();
+    assert_eq!(app.world().resource::<VfxStats>().active, [0; 4]);
+    assert_eq!(buffer_tick(app.world()), before);
+    app.update();
+    assert_ne!(buffer_tick(app.world()), before);
+    assert!(check_dust_instances(app.world_mut()) > 0);
+}
+
+#[test]
 fn sequenced_layers_emit_with_deterministic_outward_surface_motion() {
     let mut a = 67;
     let mut b = 67;
@@ -287,6 +309,44 @@ fn screen_footprint_and_distance_drive_lod() {
     let stats = saturated_app.world().resource::<VfxStats>();
     assert!(stats.estimated_coverage > 0.45);
     assert_eq!(stats.spawned[2], 8);
+}
+
+#[test]
+fn debris_sweeps_follow_emission_order_across_expirations() {
+    let mut app = app();
+    let event = burst(1);
+    let mut seed = 71;
+    // Reverse creation order and let an earlier debris particle expire each frame.
+    for order in (0..=51).rev() {
+        let (mut particle, transform, _) = spawn_particle(&event, Layer::Debris, &mut seed, order);
+        particle.age = match order {
+            0 => particle.lifetime,
+            1 => particle.lifetime - 0.025,
+            51 => -1.0,
+            _ => 0.0,
+        };
+        app.world_mut()
+            .spawn((particle, transform, Visibility::Visible));
+    }
+    let swept = |world: &mut World| {
+        let mut orders = world
+            .query::<(&Particle, &Transform)>()
+            .iter(world)
+            .filter(|(p, t)| p.age >= 0.0 && p.sweep_origin == t.translation)
+            .map(|(p, _)| p.emission_order)
+            .collect::<Vec<_>>();
+        orders.sort_unstable();
+        orders
+    };
+    app.update();
+    assert!(swept(app.world_mut()).into_iter().eq(1..=48));
+    app.update();
+    assert!(
+        swept(app.world_mut())
+            .into_iter()
+            .eq((2..=47).chain([49, 50]))
+    );
+    assert_eq!(app.world().resource::<VfxStats>().collision_queries, 96);
 }
 
 #[test]
