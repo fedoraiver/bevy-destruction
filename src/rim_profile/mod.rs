@@ -1,5 +1,7 @@
 use bevy::prelude::Vec3;
 
+use crate::seed::fracture_seed;
+
 const MIN_KNOT_SPACING: f32 = 0.012;
 const KNOTS_PER_METER: f32 = 28.0;
 
@@ -97,16 +99,15 @@ pub fn rim_profile(id: &str, start: Vec3, end: Vec3) -> Vec<RimSample> {
         .find(|order| !order.is_eq())
         .is_some_and(|order| order.is_gt());
     let (first, last) = if reversed { (end, start) } else { (start, end) };
-    let mut seed = 0xcbf29ce484222325_u64;
-    for byte in id.bytes().chain(
-        first
-            .to_array()
-            .into_iter()
-            .chain(last.to_array())
-            .flat_map(|value| ((value * 10000.0).round() as i64).to_le_bytes()),
-    ) {
-        seed = (seed ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-    }
+    let seed = fracture_seed(
+        id.bytes().chain(
+            first
+                .to_array()
+                .into_iter()
+                .chain(last.to_array())
+                .flat_map(|value| ((value * 10000.0).round() as i64).to_le_bytes()),
+        ),
+    );
     let mut random = Random { state: seed };
     let length = first.distance(last);
     let mut samples = vec![sample(0.0, 0.0)];

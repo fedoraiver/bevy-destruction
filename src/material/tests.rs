@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn shared_material_kinds_preserve_aliases_and_fallback() {
+    for (id, kind) in [
+        ("steel", MaterialKind::Steel),
+        ("wood", MaterialKind::Wood),
+        ("timber", MaterialKind::Wood),
+        ("brick", MaterialKind::Brick),
+        ("masonry", MaterialKind::Brick),
+        ("concrete", MaterialKind::Other),
+        ("custom", MaterialKind::Other),
+    ] {
+        assert_eq!(material_kind(id), kind);
+    }
+}
+
+#[test]
 fn material_keeps_gltf_double_sided_and_uses_material_class_for_fracture() {
     let source = GltfMaterial {
         double_sided: true,
@@ -151,9 +166,12 @@ fn attached_coordinates_share_phase_across_chunks_and_cache_without_mutating_sou
         .cloned();
     let rest_a = Transform::from_xyz(0.5, 0.0, 0.0);
     let rest_b = Transform::from_xyz(1.5, 0.0, 0.0);
-    let a = cache.get_or_create(&source, rest_a, &mut meshes);
-    let b = cache.get_or_create(&source, rest_b, &mut meshes);
-    assert_eq!(a, cache.get_or_create(&source, rest_a, &mut meshes));
+    let a = cached_surface_mesh(&mut cache, &mut meshes, &source, rest_a);
+    let b = cached_surface_mesh(&mut cache, &mut meshes, &source, rest_b);
+    assert_eq!(
+        a,
+        cached_surface_mesh(&mut cache, &mut meshes, &source, rest_a)
+    );
     assert_ne!(a, b);
     assert_eq!(meshes.len(), 3);
     assert_eq!(
@@ -237,9 +255,14 @@ fn unloaded_source_releases_cached_copies_without_removing_live_meshes() {
         app.world_mut()
             .resource_scope(|world, mut cache: Mut<SurfaceMeshCache>| {
                 let mut meshes = world.resource_mut::<Assets<Mesh>>();
-                let live = cache.get_or_create(&source, Transform::IDENTITY, &mut meshes);
-                let cached =
-                    cache.get_or_create(&source, Transform::from_xyz(1.0, 0.0, 0.0), &mut meshes);
+                let live =
+                    cached_surface_mesh(&mut cache, &mut meshes, &source, Transform::IDENTITY);
+                let cached = cached_surface_mesh(
+                    &mut cache,
+                    &mut meshes,
+                    &source,
+                    Transform::from_xyz(1.0, 0.0, 0.0),
+                );
                 (live, cached.id())
             });
     let entity = app.world_mut().spawn(Mesh3d(live.clone())).id();

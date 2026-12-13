@@ -44,9 +44,10 @@ impl Plugin for ProjectilePlugin {
         app.init_resource::<LaunchRequests>()
             .init_resource::<ImpactStats>()
             .init_resource::<ImpactState>()
-            .add_message::<BreakBurst>()
-            .add_observer(reset)
-            .add_systems(FixedUpdate, (spawn_projectiles, retire_projectiles))
+            .add_message::<BreakBurst>();
+        app.world_mut()
+            .spawn((Name::new("Reset projectiles"), Observer::new(reset)));
+        app.add_systems(FixedUpdate, (spawn_projectiles, retire_projectiles))
             .add_systems(FixedPostUpdate, impact_damage.after(PhysicsSystems::Last));
     }
 }

@@ -50,11 +50,11 @@ fn controller_frame(app: &mut App) {
 }
 
 #[test]
-fn idle_input_leaves_camera_and_cursor_unchanged() {
+fn stable_capture_and_idle_flight_leave_change_ticks_unchanged() {
     let (mut app, window, camera, crosshair) = controller_app();
     controller_frame(&mut app);
-    let changes = |world: &World| {
-        [
+    let ticks = |world: &World| {
+        (
             world
                 .entity(camera)
                 .get_ref::<Transform>()
@@ -65,6 +65,7 @@ fn idle_input_leaves_camera_and_cursor_unchanged() {
                 .get_ref::<FreeCamera>()
                 .unwrap()
                 .last_changed(),
+            world.resource_ref::<CameraControl>().last_changed(),
             world
                 .entity(window)
                 .get_ref::<CursorOptions>()
@@ -75,11 +76,17 @@ fn idle_input_leaves_camera_and_cursor_unchanged() {
                 .get_ref::<Visibility>()
                 .unwrap()
                 .last_changed(),
-        ]
+        )
     };
-    let idle = changes(app.world());
+    let captured = ticks(app.world());
     controller_frame(&mut app);
-    assert_eq!(changes(app.world()), idle);
+    assert_eq!(ticks(app.world()), captured);
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+    controller_frame(&mut app);
+    let released = ticks(app.world());
+    assert_ne!(released, captured);
+    controller_frame(&mut app);
+    assert_eq!(ticks(app.world()), released);
 }
 
 #[test]

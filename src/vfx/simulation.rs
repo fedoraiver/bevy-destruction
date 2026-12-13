@@ -14,8 +14,8 @@ const MAX_COLLISION_QUERIES: usize = 48;
 
 #[derive(Default)]
 pub(super) struct DebrisSweeps {
-    candidates: Vec<Entity>,
-    cursor: usize,
+    candidates: Vec<u64>,
+    next_order: u64,
 }
 
 fn curl(position: Vec3, age: f32) -> Vec3 {
@@ -63,24 +63,30 @@ pub(super) fn animate_particles(
     let mut collision_queries = 0;
     sweeps.candidates.clear();
     let mut has_dust = false;
-    for (entity, particle, ..) in &particles {
-        let age = particle.age + dt;
-        if age < 0.0 {
-            continue;
+    if settings.enabled {
+        for (_, particle, ..) in &particles {
+            let age = particle.age + dt;
+            if age < 0.0 || age >= particle.lifetime {
+                continue;
+            }
+            if particle.layer == Layer::Debris && !particle.settled {
+                sweeps.candidates.push(particle.emission_order);
+            }
+            has_dust |= particle.dust_slot.is_some();
         }
-        if particle.layer == Layer::Debris && !particle.settled {
-            sweeps.candidates.push(entity);
-        }
-        has_dust |= particle.dust_slot.is_some() && age < particle.lifetime;
     }
-    if !sweeps.candidates.is_empty() {
-        sweeps
+    if sweeps.candidates.len() > MAX_COLLISION_QUERIES {
+        // Earlier debris can expire between frames. Resume by emission order so
+        // removing it cannot skip the first particle that missed the last budget.
+        sweeps.candidates.sort_unstable();
+        let start = sweeps
             .candidates
-            .sort_unstable_by_key(|entity| entity.to_bits());
-        let start = sweeps.cursor % sweeps.candidates.len();
+            .partition_point(|&order| order < sweeps.next_order);
         sweeps.candidates.rotate_left(start);
-        sweeps.cursor = start + MAX_COLLISION_QUERIES;
+        sweeps.next_order = sweeps.candidates[MAX_COLLISION_QUERIES];
         sweeps.candidates.truncate(MAX_COLLISION_QUERIES);
+    } else {
+        sweeps.next_order = 0;
     }
     let live_collider = |entity| chunks.get(entity).is_ok_and(|chunk| chunk.alive);
     let static_collider = |entity| {
@@ -90,8 +96,7 @@ pub(super) fn animate_particles(
             .and_then(|collider| bodies.get(collider.body).ok())
             .is_some_and(|body| *body == RigidBody::Static)
     };
-    let mut buffer = (settings.enabled && has_dust)
-        .then(|| dust_buffers.get_mut(&assets.dust_instances).unwrap());
+    let mut buffer = has_dust.then(|| dust_buffers.get_mut(&assets.dust_instances).unwrap());
     let mut packed = buffer
         .as_mut()
         .map(|buffer| buffer.cast_slice_mut::<[[f32; 4]; 4]>().unwrap());
@@ -131,7 +136,7 @@ pub(super) fn animate_particles(
                 particle.velocity.y -= 9.81 * step;
                 transform.translation += displacement;
                 let swept_displacement = transform.translation - particle.sweep_origin;
-                if sweeps.candidates.contains(&entity)
+                if sweeps.candidates.contains(&particle.emission_order)
                     && swept_displacement.length_squared() > 1e-10
                 {
                     collision_queries += 1;
@@ -201,13 +206,7 @@ pub(super) fn animate_particles(
             };
             transform.scale = Vec3::splat(particle.size * growth);
             if let Some(mut dust) = dust {
-                dust.update(
-                    particle.age,
-                    particle.lifetime,
-                    particle.variant,
-                    particle.opacity,
-                    particle.roll,
-                );
+                *dust = dust.at_age(particle.age);
                 if let Some(packed) = packed.as_mut() {
                     packed[particle.dust_slot.unwrap()] = dust.packed();
                 }

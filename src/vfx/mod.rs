@@ -28,7 +28,7 @@ mod tests;
 
 pub const PARTICLE_LIMIT: usize = 640;
 const LAYER_LIMITS: [usize; 4] = [96, 96, 320, 128];
-const DUST_POOL_SIZE: usize = PARTICLE_LIMIT - LAYER_LIMITS[1];
+const DUST_POOL_SIZE: usize = PARTICLE_LIMIT - LAYER_LIMITS[Layer::Debris.index()];
 const DEBRIS_FADE_STEPS: usize = 16;
 
 pub struct VfxPlugin;
@@ -115,7 +115,7 @@ enum Layer {
 }
 
 impl Layer {
-    fn index(self) -> usize {
+    const fn index(self) -> usize {
         self as usize
     }
     fn from_index(index: usize) -> Self {
@@ -125,15 +125,14 @@ impl Layer {
 
 #[derive(Component)]
 pub struct Particle {
+    // 保留发射顺序，为同龄粒子和轮转碰撞预算提供稳定的排序键。
+    emission_order: u64,
     pub age: f32,
     pub lifetime: f32,
     layer: Layer,
     velocity: Vec3,
     size: f32,
     spin: Vec3,
-    roll: f32,
-    variant: u32,
-    opacity: f32,
     palette: usize,
     dust_slot: Option<usize>,
     bounces: u8,

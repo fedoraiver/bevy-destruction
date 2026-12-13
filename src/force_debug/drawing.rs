@@ -4,7 +4,7 @@ use avian3d::prelude::{ColliderOf, Gravity, RigidBody};
 use bevy::{mesh::MeshTag, prelude::*};
 
 use crate::{
-    force_samples::{DynamicForceSample, ForceCapture, ForceSamples, bond_signature},
+    force_samples::{self, DynamicForceSample, ForceCapture, ForceSamples, bond_signature},
     material::{HEAT_AMBER_TAG, HEAT_RED_TAG},
     physics::Cluster,
     scene::{
@@ -12,7 +12,7 @@ use crate::{
         chunk_primitives,
     },
     stress::BondStress,
-    stress_runtime::{StressSettings, StressState, StructuralLoads},
+    stress_runtime::{StressInputs, StressSettings, StressState, StructuralLoads},
 };
 
 use super::{ForceBondReadout, ForceGizmos, ForceInspection, ForceViewStats, picking::Aim};
@@ -103,13 +103,65 @@ fn update_heat_tags(
     *painted = desired;
 }
 
+pub(super) fn prune_samples(
+    capture: Res<ForceCapture>,
+    time: Res<Time<Fixed>>,
+    mut samples: ResMut<ForceSamples>,
+    instances: Query<&BuildingInstance, With<GlobalTransform>>,
+    chunks: Query<(&ChunkInstance, Option<&ColliderOf>), With<ChunkIdentity>>,
+    bonds: Query<&BondInstance>,
+    bodies: Query<(&RigidBody, &Cluster, &ChildOf), With<GlobalTransform>>,
+) {
+    if samples.dynamic.is_empty() && samples.impulses.is_empty() {
+        return;
+    }
+    if !capture.enabled {
+        force_samples::clear(&mut samples);
+        return;
+    }
+    let mut signatures = BTreeMap::new();
+    force_samples::prune(
+        &mut samples,
+        time.elapsed_secs_f64(),
+        |sample| {
+            let Ok(instance) = instances.get(sample.building) else {
+                return false;
+            };
+            let Ok((RigidBody::Dynamic, cluster, parent)) = bodies.get(sample.body) else {
+                return false;
+            };
+            sample_members_current(
+                sample,
+                instance,
+                cluster,
+                parent,
+                |entity| chunks.get(entity).ok(),
+                || {
+                    *signatures.entry(sample.building).or_insert_with(|| {
+                        bond_signature(instance.bonds.iter().map(|(id, &entity)| {
+                            (id.as_str(), bonds.get(entity).is_ok_and(|bond| bond.active))
+                        }))
+                    })
+                },
+            )
+        },
+        |sample| {
+            instances
+                .get(sample.building)
+                .ok()
+                .and_then(|instance| instance.chunks.get(&sample.chunk))
+                .and_then(|&entity| chunks.get(entity).ok())
+                .is_some_and(|(chunk, _)| chunk.alive)
+        },
+    );
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn draw(
     capture: Res<ForceCapture>,
     aim: Res<Aim>,
-    mut samples: ResMut<ForceSamples>,
+    samples: Res<ForceSamples>,
     mut stats: ResMut<ForceViewStats>,
-    time: Res<Time<Fixed>>,
     gravity: Res<Gravity>,
     settings: Res<StressSettings>,
     instances: Query<(
@@ -122,78 +174,30 @@ pub(super) fn draw(
     chunks: Query<(&ChunkIdentity, &ChunkInstance, Option<&ColliderOf>)>,
     children: Query<&Children>,
     bonds: Query<&BondInstance>,
-    bodies: Query<(&GlobalTransform, &RigidBody, &Cluster, &ChildOf)>,
+    bodies: Query<(&GlobalTransform, &RigidBody, &ChildOf), With<Cluster>>,
     mut tags: Query<&mut MeshTag, With<ChunkPrimitive>>,
     mut painted: Local<BTreeMap<Entity, u32>>,
     mut gizmos: Gizmos<ForceGizmos>,
 ) {
     *stats = ForceViewStats::default();
     if !capture.enabled {
-        samples.clear();
         update_heat_tags(BTreeMap::new(), &mut painted, &mut tags);
         return;
     }
     stats.pick_queries = usize::from(aim.queried);
-    let now = time.elapsed_secs_f64();
-    let mut signatures = BTreeMap::new();
-    samples.prune(
-        now,
-        |sample| {
-            instances
-                .get(sample.building)
-                .ok()
-                .zip(bodies.get(sample.body).ok())
-                .is_some_and(|((_, instance, _, _, _), (_, kind, cluster, parent))| {
-                    *kind == RigidBody::Dynamic
-                        && sample_members_current(
-                            sample,
-                            &instance,
-                            cluster,
-                            parent,
-                            |entity| {
-                                chunks
-                                    .get(entity)
-                                    .ok()
-                                    .map(|(_, chunk, collider)| (chunk, collider))
-                            },
-                            || {
-                                *signatures.entry(sample.building).or_insert_with(|| {
-                                    bond_signature(instance.bonds.iter().map(|(id, &entity)| {
-                                        (
-                                            id.as_str(),
-                                            bonds.get(entity).is_ok_and(|bond| bond.active),
-                                        )
-                                    }))
-                                })
-                            },
-                        )
-                })
-        },
-        |sample| {
-            instances
-                .get(sample.building)
-                .is_ok_and(|(_, instance, _, _, _)| {
-                    instance
-                        .chunks
-                        .get(&sample.chunk)
-                        .and_then(|&entity| chunks.get(entity).ok())
-                        .is_some_and(|(_, chunk, _)| chunk.alive)
-                })
-        },
-    );
-
     let mut desired = BTreeMap::new();
     let mut inspection_bonds = Vec::new();
     for (building, instance, state, loads, root) in &instances {
         let selected = aim.hit.as_ref().filter(|hit| hit.key.0 == building);
         let current_static = state.filter(|state| {
             settings.enabled
-                && state.inputs_current(
-                    instance.last_changed().get(),
-                    loads.as_ref().map(|loads| loads.last_changed()),
-                    settings.last_changed().get(),
-                    root.compute_transform().rotation.conjugate() * gravity.0,
-                )
+                && state.inputs_current(&StressInputs::new(
+                    &instance,
+                    loads.as_ref(),
+                    &settings,
+                    root.compute_transform().rotation,
+                    gravity.0,
+                ))
         });
         let mut heat = BTreeMap::<Entity, u32>::new();
         for &entity in instance.bonds.values() {
@@ -214,7 +218,7 @@ pub(super) fn draw(
                 continue;
             }
             let body = a_collider.body;
-            let Ok((pose, kind, _, parent)) = bodies.get(body) else {
+            let Ok((pose, kind, parent)) = bodies.get(body) else {
                 continue;
             };
             if parent.parent() != building {

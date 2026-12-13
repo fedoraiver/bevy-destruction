@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     sync::Arc,
 };
 
@@ -28,44 +28,43 @@ pub(super) struct SurfaceSource<'a> {
     pub(super) index: usize,
     pub(super) chunk: &'a str,
     pub(super) transform: Transform,
-    pub(super) exterior: &'a Handle<Mesh>,
-    pub(super) fracture: Option<&'a Handle<Mesh>>,
+    pub(super) exterior: AssetId<Mesh>,
+    pub(super) fracture: Option<AssetId<Mesh>>,
 }
 
-impl GeometryCache {
-    pub(super) fn prepare_surface_masks<'a>(
-        &mut self,
-        asset: AssetId<DestructibleAsset>,
-        sources: impl IntoIterator<Item = SurfaceSource<'a>>,
-        patches: &[ContactPatch],
-        meshes: &mut Assets<Mesh>,
-        buffers: &mut Assets<ShaderBuffer>,
-    ) -> Result<&SurfaceMasks, String> {
-        if let std::collections::btree_map::Entry::Vacant(entry) = self.surface_masks.entry(asset) {
-            let mut builder = ContactMaskBuilder::default();
-            let mut prepared = BTreeMap::new();
-            let mut combined_chunks = BTreeSet::new();
-            for source in sources {
-                let mesh = surface_coordinates(
-                    meshes.get(source.exterior).unwrap().clone(),
-                    source.transform,
-                );
-                let mut masked = builder.mask_mesh(mesh, patches, source.chunk)?;
-                if let Some(fracture) = source.fracture
-                    && append_fracture(&mut masked, meshes.get(fracture).unwrap(), source.transform)
-                {
-                    combined_chunks.insert(source.index);
-                }
-                prepared.insert((source.index, source.exterior.id()), meshes.add(masked));
-            }
-            entry.insert(SurfaceMasks {
-                meshes: prepared,
-                combined_chunks,
-                buffer: buffers.add(ShaderBuffer::from(builder.data().to_vec())),
-            });
+pub(super) fn prepare_surface_masks<'cache, 'src>(
+    cache: &'cache mut GeometryCache,
+    asset: AssetId<DestructibleAsset>,
+    sources: impl IntoIterator<Item = SurfaceSource<'src>>,
+    patches: &[ContactPatch],
+    meshes: &mut Assets<Mesh>,
+    buffers: &mut Assets<ShaderBuffer>,
+) -> Result<&'cache SurfaceMasks, String> {
+    let entry = match cache.surface_masks.entry(asset) {
+        Entry::Occupied(entry) => return Ok(entry.into_mut()),
+        Entry::Vacant(entry) => entry,
+    };
+    let mut builder = ContactMaskBuilder::default();
+    let mut prepared = BTreeMap::new();
+    let mut combined_chunks = BTreeSet::new();
+    for source in sources {
+        let mesh = surface_coordinates(
+            meshes.get(source.exterior).unwrap().clone(),
+            source.transform,
+        );
+        let mut masked = builder.mask_mesh(mesh, patches, source.chunk)?;
+        if let Some(fracture) = source.fracture
+            && append_fracture(&mut masked, meshes.get(fracture).unwrap(), source.transform)
+        {
+            combined_chunks.insert(source.index);
         }
-        Ok(&self.surface_masks[&asset])
+        prepared.insert((source.index, source.exterior), meshes.add(masked));
     }
+    Ok(entry.insert(SurfaceMasks {
+        meshes: prepared,
+        combined_chunks,
+        buffer: buffers.add(ShaderBuffer::from(builder.data().to_vec())),
+    }))
 }
 
 pub(super) fn release_geometry_cache(

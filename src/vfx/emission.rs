@@ -2,30 +2,39 @@ use std::time::Instant;
 
 use bevy::{light::NotShadowCaster, mesh::MeshTag, prelude::*, render::storage::ShaderBuffer};
 
-use crate::{dust_material::dust_settings, scene::DemoCamera};
+use crate::{
+    dust_material::{DUST_VARIANTS, DustSettings},
+    material::material_kind,
+    scene::DemoCamera,
+};
 
 use super::{
     BreakBurst, EmissionSurface, LAYER_LIMITS, Layer, PARTICLE_LIMIT, Particle, VfxAssets,
-    VfxSettings, VfxStats, random,
+    VfxSettings, VfxStats, assets::debris_palette, random,
 };
 
 const BURST_COUNTS: [usize; 4] = [8, 8, 24, 24];
 
-fn material_palette(material: &str) -> usize {
-    match material {
-        "steel" => 1,
-        "wood" | "timber" => 2,
-        "brick" | "masonry" => 3,
-        _ => 0,
-    }
-}
-
 struct Resident {
     entity: Entity,
+    emission_order: u64,
     layer: Layer,
     age: f32,
     dust_slot: Option<usize>,
     retired: bool,
+}
+
+impl Resident {
+    fn new(entity: Entity, particle: &Particle) -> Self {
+        Self {
+            entity,
+            emission_order: particle.emission_order,
+            layer: particle.layer,
+            age: particle.age,
+            dust_slot: particle.dust_slot,
+            retired: false,
+        }
+    }
 }
 
 fn retire(
@@ -73,7 +82,8 @@ pub(super) fn spawn_particle(
     burst: &BreakBurst,
     layer: Layer,
     rng: &mut u64,
-) -> (Particle, Transform) {
+    emission_order: u64,
+) -> (Particle, Transform, Option<DustSettings>) {
     let surface = if matches!(layer, Layer::Smoke | Layer::Fallout) {
         sample_surface(&burst.surfaces, rng)
     } else {
@@ -124,7 +134,10 @@ pub(super) fn spawn_particle(
         Layer::Fallout => normal * speed + jitter * 0.18 - Vec3::Y * 0.25,
         _ => normal * speed + jitter * speed * 0.45 + Vec3::Y * 0.12,
     };
+    let origin = point + normal * 0.045 + jitter * 0.025;
+    let material = material_kind(&burst.material);
     let particle = Particle {
+        emission_order,
         age: -delay,
         lifetime,
         layer,
@@ -139,19 +152,20 @@ pub(super) fn spawn_particle(
             random(rng) * 8.0 - 4.0,
             random(rng) * 8.0 - 4.0,
         ),
-        roll: random(rng) * std::f32::consts::TAU,
-        variant: (random(rng) * 4.0) as u32,
-        opacity,
-        palette: material_palette(&burst.material),
+        palette: debris_palette(material),
         dust_slot: None,
         bounces: 0,
         settled: false,
-        sweep_origin: point + normal * 0.045 + jitter * 0.025,
+        sweep_origin: origin,
         support: None,
     };
-    let transform = Transform::from_translation(point + normal * 0.045 + jitter * 0.025)
-        .with_scale(Vec3::splat(particle.size));
-    (particle, transform)
+    // 主碎屑也消耗这两次采样，保持同一批次后续粒子的随机序列。
+    let roll = random(rng) * std::f32::consts::TAU;
+    let variant = (random(rng) * DUST_VARIANTS as f32) as u32;
+    let dust = (layer != Layer::Debris)
+        .then(|| DustSettings::new(material, lifetime, variant, opacity, roll));
+    let transform = Transform::from_translation(origin).with_scale(Vec3::splat(particle.size));
+    (particle, transform, dust)
 }
 
 pub(super) fn screen_footprint(
@@ -186,6 +200,7 @@ pub(super) fn screen_footprint(
 pub(super) fn spawn_bursts(
     mut commands: Commands,
     mut bursts: MessageReader<BreakBurst>,
+    mut next_order: Local<u64>,
     mut assets: ResMut<VfxAssets>,
     mut dust_buffers: ResMut<Assets<ShaderBuffer>>,
     settings: Res<VfxSettings>,
@@ -204,7 +219,11 @@ pub(super) fn spawn_bursts(
         .sum::<f32>();
     stats.estimated_coverage = coverage;
     stats.peak_estimated_coverage = stats.peak_estimated_coverage.max(coverage);
-    if bursts.is_empty() {
+    let burst_count = bursts.len();
+    stats.received += burst_count as u64;
+    if burst_count == 0 || !settings.enabled {
+        // Disabled effects still consume their messages so they cannot replay on resume.
+        bursts.clear();
         stats.emit_cpu_ms = started.elapsed().as_secs_f32() * 1000.0;
         stats.max_emit_cpu_ms = stats.max_emit_cpu_ms.max(stats.emit_cpu_ms);
         return;
@@ -212,25 +231,14 @@ pub(super) fn spawn_bursts(
     // The resident list only participates in budget allocation for new bursts.
     let mut residents = particles
         .iter()
-        .map(|(entity, p, _)| Resident {
-            entity,
-            layer: p.layer,
-            age: p.age,
-            dust_slot: p.dust_slot,
-            retired: false,
-        })
+        .map(|(entity, particle, _)| Resident::new(entity, particle))
         .collect::<Vec<_>>();
     let mut counts = [0; 4];
     for resident in &residents {
         counts[resident.layer.index()] += 1;
     }
-    let incoming = bursts.read();
-    let feedback_share = (LAYER_LIMITS[0] / incoming.len().max(1)).max(1);
-    for burst in incoming {
-        stats.received += 1;
-        if !settings.enabled {
-            continue;
-        }
+    let feedback_share = (LAYER_LIMITS[Layer::Impact.index()] / burst_count).max(1);
+    for burst in bursts.read() {
         let distance = camera_position.distance(burst.point);
         let distance_lod: f32 = if distance > 45.0 {
             0.25
@@ -271,11 +279,11 @@ pub(super) fn spawn_bursts(
             };
             for _ in 0..requested {
                 if layer == Layer::Impact {
-                    while counts[0] >= LAYER_LIMITS[0]
+                    while counts[index] >= LAYER_LIMITS[index]
                         || counts.iter().sum::<usize>() >= PARTICLE_LIMIT
                         || assets.free_dust.is_empty()
                     {
-                        let same_layer_full = counts[0] >= LAYER_LIMITS[0];
+                        let same_layer_full = counts[index] >= LAYER_LIMITS[index];
                         let candidate = residents
                             .iter_mut()
                             .filter(|r| {
@@ -291,7 +299,7 @@ pub(super) fn spawn_bursts(
                                 rank(a.layer)
                                     .cmp(&rank(b.layer))
                                     .then(a.age.total_cmp(&b.age))
-                                    .then(a.entity.to_bits().cmp(&b.entity.to_bits()))
+                                    .then(a.emission_order.cmp(&b.emission_order))
                             });
                         let Some(candidate) = candidate else {
                             break;
@@ -312,7 +320,9 @@ pub(super) fn spawn_bursts(
                     stats.dropped[index] += 1;
                     continue;
                 }
-                let (mut particle, transform) = spawn_particle(burst, layer, &mut seed);
+                let (mut particle, transform, dust) =
+                    spawn_particle(burst, layer, &mut seed, *next_order);
+                *next_order += 1;
                 let mut entity = commands.spawn((
                     Name::new("Transient fracture particle"),
                     ChildOf(assets.root),
@@ -324,23 +334,9 @@ pub(super) fn spawn_bursts(
                         Visibility::Visible
                     },
                 ));
-                if layer == Layer::Debris {
-                    let mesh_index = (random(&mut seed) * assets.debris.len() as f32) as usize;
-                    entity.insert((
-                        Mesh3d(assets.debris[mesh_index].clone()),
-                        MeshMaterial3d(assets.solids[particle.palette][0].clone()),
-                    ));
-                } else {
+                if let Some(dust) = dust {
                     let slot = assets.free_dust.pop().unwrap();
                     particle.dust_slot = Some(slot);
-                    let mut dust = dust_settings(&burst.material);
-                    dust.update(
-                        0.0,
-                        particle.lifetime,
-                        particle.variant,
-                        particle.opacity,
-                        particle.roll,
-                    );
                     dust_buffers
                         .get_mut(&assets.dust_instances)
                         .unwrap()
@@ -352,16 +348,15 @@ pub(super) fn spawn_bursts(
                         dust,
                         MeshTag::new(slot as u32),
                     ));
+                } else {
+                    let mesh_index = (random(&mut seed) * assets.debris.len() as f32) as usize;
+                    entity.insert((
+                        Mesh3d(assets.debris[mesh_index].clone()),
+                        MeshMaterial3d(assets.solids[particle.palette][0].clone()),
+                    ));
                 }
-                let resident = Resident {
-                    entity: entity.id(),
-                    layer,
-                    age: particle.age,
-                    dust_slot: particle.dust_slot,
-                    retired: false,
-                };
+                residents.push(Resident::new(entity.id(), &particle));
                 entity.insert(particle);
-                residents.push(resident);
                 counts[index] += 1;
                 stats.spawned[index] += 1;
                 if layer == Layer::Impact {

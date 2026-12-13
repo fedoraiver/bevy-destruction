@@ -127,6 +127,7 @@ fn overload_releases_a_still_connected_beam_and_keeps_shared_asset_instance_stab
     tick(&mut app, 90);
     let state = app.world().get::<StressState>(damaged).unwrap();
     assert_eq!(state.broken_total, 1);
+    assert!(state.last_broken.is_empty());
     assert!(!bond_active(app.world(), damaged, RIGHT_BOND));
     let released = body(app.world(), damaged);
     assert_ne!(released, original);
@@ -484,7 +485,7 @@ fn detached_debris_changes_reuse_the_unchanged_anchored_solution() {
 
 #[test]
 fn failed_solve_does_not_break_bonds_and_recovers_after_settings_change() {
-    let mut app = app(60.0);
+    let mut app = app(8.0);
     app.world_mut()
         .resource_mut::<StressSettings>()
         .solver
@@ -492,7 +493,7 @@ fn failed_solve_does_not_break_bonds_and_recovers_after_settings_change() {
     let root = spawn_beam(app.world_mut(), Vec3::ZERO);
     tick(&mut app, 4);
     let state = app.world().get::<StressState>(root).unwrap();
-    assert!(state.failures > 0);
+    assert_eq!(state.failures, 1);
     assert!(
         state
             .reports
@@ -508,6 +509,13 @@ fn failed_solve_does_not_break_bonds_and_recovers_after_settings_change() {
             .values()
             .all(|&entity| app.world().get::<BondInstance>(entity).unwrap().active)
     );
+    // 第一步失败后，输入不变时要等满一秒（八个固定步）才重试。
+    tick(&mut app, 4);
+    assert_eq!(app.world().get::<StressState>(root).unwrap().failures, 1);
+    tick(&mut app, 1);
+    let retried = app.world().get::<StressState>(root).unwrap();
+    assert_eq!(retried.failures, 2);
+    assert_eq!(retried.broken_total, 0);
     app.world_mut()
         .resource_mut::<StressSettings>()
         .solver

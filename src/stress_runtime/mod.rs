@@ -9,6 +9,7 @@ use bevy::{ecs::change_detection::Tick, prelude::*};
 
 use crate::{
     physics,
+    scene::BuildingInstance,
     stress::{BondStress, NodeLoad, SolverSettings},
     vfx::BreakBurst,
 };
@@ -19,7 +20,7 @@ pub(crate) use overload::update_stress;
 use {
     crate::{
         asset::DestructibleAsset,
-        scene::{BondInstance, BuildingInstance, ChunkInstance},
+        scene::{BondInstance, ChunkInstance},
     },
     avian3d::prelude::*,
 };
@@ -125,19 +126,39 @@ struct StressCache {
     retry_at: f64,
 }
 
-impl StressState {
-    pub fn inputs_current(
-        &self,
-        source_tick: u32,
-        loads_tick: Option<Tick>,
-        settings_tick: u32,
+/// 固定步求解和逐帧显示必须用同一组输入判断静态解是否仍然有效。
+pub(crate) struct StressInputs {
+    source_tick: u32,
+    loads_tick: Option<Tick>,
+    settings_tick: u32,
+    gravity: Vec3,
+}
+
+impl StressInputs {
+    pub(crate) fn new(
+        instance: &Ref<BuildingInstance>,
+        loads: Option<&Ref<StructuralLoads>>,
+        settings: &Res<StressSettings>,
+        rotation: Quat,
         gravity: Vec3,
-    ) -> bool {
+    ) -> Self {
+        Self {
+            source_tick: instance.last_changed().get(),
+            // 缺少外载与已有的零外载有不同版本，移除时也要复查。
+            loads_tick: loads.map(|loads| loads.last_changed()),
+            settings_tick: settings.last_changed().get(),
+            gravity: rotation.conjugate() * gravity,
+        }
+    }
+}
+
+impl StressState {
+    pub(crate) fn inputs_current(&self, inputs: &StressInputs) -> bool {
         self.cache.is_some_and(|cache| {
-            cache.source_tick == source_tick
-                && cache.loads_tick == loads_tick
-                && cache.settings_tick == settings_tick
-                && cache.gravity == gravity
+            cache.source_tick == inputs.source_tick
+                && cache.loads_tick == inputs.loads_tick
+                && cache.settings_tick == inputs.settings_tick
+                && cache.gravity == inputs.gravity
         })
     }
 }

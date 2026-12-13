@@ -2,10 +2,33 @@ use std::path::{Component, Path};
 
 use bevy::{
     prelude::*,
-    settings::{ReflectSettingsGroup, SettingsGroup},
+    settings::{ReflectSettingsGroup, SettingsGroup, SettingsPlugin},
 };
 
+use crate::{stress_runtime::StressSettings, vfx::VfxSettings};
+
 pub const SETTINGS_APP_NAME: &str = "io.github.fedoraiver.bevy-destruction";
+
+/// 启动时读取用户设置。架构导出只装配默认场景，不访问用户目录。
+pub struct DemoSettingsPlugin;
+
+pub(crate) fn load_settings(app: &mut App) {
+    app.register_type::<DemoSettings>()
+        .add_plugins(SettingsPlugin::new(SETTINGS_APP_NAME))
+        .init_resource::<DemoSettings>();
+}
+
+impl Plugin for DemoSettingsPlugin {
+    fn build(&self, app: &mut App) {
+        load_settings(app);
+        let world = app.world_mut();
+        let settings = world.resource::<DemoSettings>();
+        let (stress, vfx) = (settings.stress, settings.vfx);
+        // 验收入口先读设置，桌面入口已有运行参数。两者都只覆盖开关。
+        world.get_resource_or_init::<StressSettings>().enabled = stress;
+        world.get_resource_or_init::<VfxSettings>().enabled = vfx;
+    }
+}
 
 #[derive(Clone, Reflect, Resource, SettingsGroup)]
 #[reflect(Resource, Default, SettingsGroup)]

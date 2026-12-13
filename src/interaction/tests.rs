@@ -150,6 +150,8 @@ fn fracture_feedback_uses_each_moving_cluster_pose() {
         },
     )
     .unwrap();
+    // 保留原有的连接 ID 输入顺序和种子，以便重放相同的断裂特效。
+    assert_eq!(burst.seed, 0xfc179f83ee0724dd);
     assert_eq!(burst.surfaces.len(), 2);
     for (surface, pose) in burst.surfaces.iter().zip(poses) {
         for (actual, local) in surface.triangle.iter().zip(triangle) {

@@ -21,6 +21,7 @@ TYPES = {
     "projectile": "bevy_destruction::projectiles::RigidProjectile",
     "impact_stats": "bevy_destruction::projectiles::ImpactStats",
     "vfx_stats": "bevy_destruction::vfx::VfxStats",
+    "frame_profile": "bevy_destruction_acceptance::FrameProfile",
     "time": "bevy_time::time::Time<bevy_time::virt::Virtual>",
 }
 VIEWPORT = [1920, 1080]

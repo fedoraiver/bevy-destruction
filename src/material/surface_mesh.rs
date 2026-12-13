@@ -11,25 +11,24 @@ pub(crate) struct SurfaceMeshCache {
     pub(super) meshes: BTreeMap<(AssetId<Mesh>, [u32; 16]), Handle<Mesh>>,
 }
 
-impl SurfaceMeshCache {
-    pub(crate) fn get_or_create(
-        &mut self,
-        source: &Handle<Mesh>,
-        rest_from_mesh: Transform,
-        meshes: &mut Assets<Mesh>,
-    ) -> Handle<Mesh> {
-        let key = (
-            source.id(),
-            rest_from_mesh.to_matrix().to_cols_array().map(f32::to_bits),
-        );
-        self.meshes
-            .entry(key)
-            .or_insert_with(|| {
-                let mesh = meshes.get(source).expect("Validated building mesh").clone();
-                meshes.add(surface_coordinates(mesh, rest_from_mesh))
-            })
-            .clone()
-    }
+pub(crate) fn cached_surface_mesh(
+    cache: &mut SurfaceMeshCache,
+    meshes: &mut Assets<Mesh>,
+    source: &Handle<Mesh>,
+    rest_from_mesh: Transform,
+) -> Handle<Mesh> {
+    let key = (
+        source.id(),
+        rest_from_mesh.to_matrix().to_cols_array().map(f32::to_bits),
+    );
+    cache
+        .meshes
+        .entry(key)
+        .or_insert_with(|| {
+            let mesh = meshes.get(source).expect("Validated building mesh").clone();
+            meshes.add(surface_coordinates(mesh, rest_from_mesh))
+        })
+        .clone()
 }
 
 pub(super) fn release_surface_meshes(

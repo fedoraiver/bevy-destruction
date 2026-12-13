@@ -57,6 +57,9 @@ fn check_dust_instances(world: &mut World) -> usize {
         assert!(tags.insert(tag.value));
         assert_eq!(tag.value as usize, particle.dust_slot.unwrap());
         assert_eq!(packed[tag.value as usize], settings.packed());
+        let [age, lifetime, _, _] = settings.packed()[1];
+        assert_eq!(age, particle.age.max(0.0));
+        assert_eq!(lifetime, particle.lifetime);
     }
     assert_eq!(world.resource::<Assets<DustMaterial>>().len(), 1);
     tags.len()
@@ -81,11 +84,17 @@ fn shared_dust_material_preserves_instance_data_across_reuse_and_removal() {
     app.update();
     assert!(check_dust_instances(app.world_mut()) > 0);
     app.world_mut().resource_mut::<VfxSettings>().enabled = false;
-    app.update();
-    assert_eq!(check_dust_instances(app.world_mut()), 0);
-    app.world_mut().resource_mut::<VfxSettings>().enabled = true;
+    let emitted = app.world().resource::<VfxStats>().spawned;
     app.world_mut().write_message(burst(7));
     app.update();
+    assert_eq!(check_dust_instances(app.world_mut()), 0);
+    let stats = app.world().resource::<VfxStats>();
+    assert_eq!(stats.received, 7);
+    assert_eq!(stats.spawned, emitted);
+    app.world_mut().resource_mut::<VfxSettings>().enabled = true;
+    app.world_mut().write_message(burst(8));
+    app.update();
+    assert_eq!(app.world().resource::<VfxStats>().received, 8);
     assert!(check_dust_instances(app.world_mut()) > 0);
 }
 
@@ -116,11 +125,16 @@ fn sequenced_layers_emit_with_deterministic_outward_surface_motion() {
     let mut a = 67;
     let mut b = 67;
     for layer in [Layer::Impact, Layer::Debris, Layer::Smoke, Layer::Fallout] {
-        let (one, pose_one) = spawn_particle(&burst(1), layer, &mut a);
-        let (two, pose_two) = spawn_particle(&burst(1), layer, &mut b);
+        let (one, pose_one, dust_one) = spawn_particle(&burst(1), layer, &mut a, 0);
+        let (two, pose_two, dust_two) = spawn_particle(&burst(1), layer, &mut b, 1);
         assert_eq!(one.age, two.age);
         assert_eq!(one.velocity, two.velocity);
         assert_eq!(pose_one, pose_two);
+        assert_eq!(dust_one.is_some(), layer != Layer::Debris);
+        assert_eq!(
+            dust_one.map(|dust| dust.packed()),
+            dust_two.map(|dust| dust.packed())
+        );
         assert!(one.velocity.z > 0.0);
         if layer == Layer::Impact {
             assert_eq!(one.age, 0.0);
@@ -128,9 +142,19 @@ fn sequenced_layers_emit_with_deterministic_outward_surface_motion() {
             assert!(one.age < 0.0);
         }
     }
+    // 四层按原有顺序发射后，下一个粒子必须从同一个随机状态开始。
+    assert_eq!(a, 0x9948_85b3_4bda_a264);
     let mut app = app();
     app.world_mut().write_message(burst(1));
     app.update();
+    let mut order = app
+        .world_mut()
+        .query::<&Particle>()
+        .iter(app.world())
+        .map(|particle| particle.emission_order)
+        .collect::<Vec<_>>();
+    order.sort_unstable();
+    assert!(order.into_iter().eq(0..64));
     let stats = app.world().resource::<VfxStats>();
     assert_eq!(stats.active[0], 8);
     assert_eq!(stats.scheduled, [0, 8, 24, 24]);
@@ -274,7 +298,7 @@ fn screen_footprint_and_distance_drive_lod() {
     assert_eq!(far_app.world().resource::<VfxStats>().spawned, [4, 2, 6, 6]);
 
     let mut saturated_app = app();
-    let (mut smoke, mut transform) = spawn_particle(&burst(1), Layer::Smoke, &mut 89);
+    let (mut smoke, mut transform, _) = spawn_particle(&burst(1), Layer::Smoke, &mut 89, 0);
     smoke.age = 0.2;
     transform.scale = Vec3::splat(12.0);
     saturated_app
@@ -285,6 +309,44 @@ fn screen_footprint_and_distance_drive_lod() {
     let stats = saturated_app.world().resource::<VfxStats>();
     assert!(stats.estimated_coverage > 0.45);
     assert_eq!(stats.spawned[2], 8);
+}
+
+#[test]
+fn debris_sweeps_follow_emission_order_across_expirations() {
+    let mut app = app();
+    let event = burst(1);
+    let mut seed = 71;
+    // Reverse creation order and let an earlier debris particle expire each frame.
+    for order in (0..=51).rev() {
+        let (mut particle, transform, _) = spawn_particle(&event, Layer::Debris, &mut seed, order);
+        particle.age = match order {
+            0 => particle.lifetime,
+            1 => particle.lifetime - 0.025,
+            51 => -1.0,
+            _ => 0.0,
+        };
+        app.world_mut()
+            .spawn((particle, transform, Visibility::Visible));
+    }
+    let swept = |world: &mut World| {
+        let mut orders = world
+            .query::<(&Particle, &Transform)>()
+            .iter(world)
+            .filter(|(p, t)| p.age >= 0.0 && p.sweep_origin == t.translation)
+            .map(|(p, _)| p.emission_order)
+            .collect::<Vec<_>>();
+        orders.sort_unstable();
+        orders
+    };
+    app.update();
+    assert!(swept(app.world_mut()).into_iter().eq(1..=48));
+    app.update();
+    assert!(
+        swept(app.world_mut())
+            .into_iter()
+            .eq((2..=47).chain([49, 50]))
+    );
+    assert_eq!(app.world().resource::<VfxStats>().collision_queries, 96);
 }
 
 #[test]
@@ -327,7 +389,7 @@ fn heavy_debris_bounces_and_releases_when_support_moves_or_is_removed() {
         .chunks
         .insert("floor".into(), floor);
     let mut seed = 71;
-    let (mut particle, mut transform) = spawn_particle(&burst(1), Layer::Debris, &mut seed);
+    let (mut particle, mut transform, _) = spawn_particle(&burst(1), Layer::Debris, &mut seed, 0);
     particle.age = 0.0;
     particle.lifetime = 3.0;
     particle.velocity = Vec3::new(0.0, -2.0, 0.0);

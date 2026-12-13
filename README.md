@@ -28,11 +28,16 @@ cargo run --locked
 
 ## 开发文档
 
-- [插件说明](docs/plugin.md)介绍资产、ECS 数据、刚体簇、自重承载、撞击断裂和受力诊断。
+- [领域文档读取约定](docs/domain.md)按问题列出资产、结构、物理与显示的查阅路径。
+- [破坏插件说明](docs/plugin.md)介绍资产、ECS 数据、刚体簇、自重承载、撞击断裂和受力诊断。
 - [演示说明](docs/demo.md)介绍内置场景、操作、设置、断面材质、破坏特效和受力诊断。
 - [Blender 制作工具](tools/blender/README.md)介绍建筑生成、预破碎与导出，[资产格式](tools/blender/ASSET_FORMAT.md)记录 v2 清单与 GLB 契约。
-- [开发规范](docs/development.md)覆盖 ECS 数据归属、系统调度、实体装配、模块组织和修改后的验证。多个 Git 工作树可[共享 Cargo 构建缓存](docs/development.md#共享工作树构建缓存)。
+- [开发规范](docs/development.md)介绍工作区、应用入口和模块组织。多个 Git 工作树可[共享 Cargo 构建缓存](docs/development.md#共享工作树构建缓存)。
+- [Bevy ECS 开发规范](docs/bevy_ecs/README.md)说明本项目的 ECS 设计与实现约定。
+- [Bevy 外部插件指南](docs/bevy_plugins/README.md)介绍 Avian 物理和无窗验收插件的接入与使用。
 - [测试指南](docs/testing.md)介绍如何为代码、资产及运行表现选择验证入口。
+- [架构决策记录](docs/adr/README.md)说明哪些长期取舍需要记录，以及如何评审、替代和归档。
+- [任务跟踪约定](docs/issue-tracker.md)说明如何查找和复用 GitHub Issue、记录工作与验收结果。[分诊标签](docs/triage-labels.md)说明下一步由谁处理。
 - bevy-cicd 根据桌面应用注册的调度和编译事实生成在线 ECS 架构图。[生成与发布流程](docs/development.md#ecs-架构站点) · [在线 ECS 架构图](https://fedoraiver.github.io/bevy-destruction/)
 
 ## 验证

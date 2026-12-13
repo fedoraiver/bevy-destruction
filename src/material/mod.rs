@@ -21,9 +21,28 @@ use bevy::{
 use bevy::mesh::VertexAttributeValues;
 
 use surface_mesh::release_surface_meshes;
-pub(crate) use surface_mesh::{SurfaceMeshCache, append_fracture, surface_coordinates};
+pub(crate) use surface_mesh::{
+    SurfaceMeshCache, append_fracture, cached_surface_mesh, surface_coordinates,
+};
 
 pub type BuildingMaterial = ExtendedMaterial<StandardMaterial, BuildingSurface>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MaterialKind {
+    Steel,
+    Wood,
+    Brick,
+    Other,
+}
+
+pub(crate) fn material_kind(id: &str) -> MaterialKind {
+    match id {
+        "steel" => MaterialKind::Steel,
+        "wood" | "timber" => MaterialKind::Wood,
+        "brick" | "masonry" => MaterialKind::Brick,
+        _ => MaterialKind::Other,
+    }
+}
 
 /// Per-primitive MeshTag values; zero or an absent tag leaves the surface unchanged.
 pub const HEAT_AMBER_TAG: u32 = 1;
@@ -120,13 +139,12 @@ pub fn building_material(
         .map(standard_material_from_gltf_material)
         .unwrap_or_default();
     let mut settings = SurfaceSettings::default();
-    let (color, bump, roughness) = match material_id {
-        "steel" => (Vec3::new(0.31, 0.34, 0.37), 0.0007, 0.72),
-        "wood" | "timber" => (Vec3::new(0.43, 0.27, 0.12), 0.0016, 0.94),
-        "brick" | "masonry" => (Vec3::new(0.52, 0.27, 0.18), 0.0025, 0.98),
-        _ => (Vec3::new(0.54, 0.50, 0.43), 0.0022, 0.98),
+    let (color, bump, roughness, metallic) = match material_kind(material_id) {
+        MaterialKind::Steel => (Vec3::new(0.31, 0.34, 0.37), 0.0007, 0.72, 0.65),
+        MaterialKind::Wood => (Vec3::new(0.43, 0.27, 0.12), 0.0016, 0.94, 0.0),
+        MaterialKind::Brick => (Vec3::new(0.52, 0.27, 0.18), 0.0025, 0.98, 0.0),
+        MaterialKind::Other => (Vec3::new(0.54, 0.50, 0.43), 0.0022, 0.98, 0.0),
     };
-    let metallic = if material_id == "steel" { 0.65 } else { 0.0 };
     settings.fracture.y = bump;
     settings.fracture_color = color.extend(1.0);
     settings.fracture_surface = Vec4::new(roughness, metallic, 0.0, 0.0);

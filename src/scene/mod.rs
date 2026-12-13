@@ -20,10 +20,7 @@ use avian3d::prelude::MassProperties3d;
 use bevy::prelude::*;
 
 use crate::material::SurfaceMeshCache;
-use details::{
-    DetailMeshCache, RimMaterials, detail_lod, maintain_rim_warmup, update_details,
-    warm_rim_pipeline,
-};
+use details::{RimMaterials, detail_lod, maintain_rim_warmup, update_details, warm_rim_pipeline};
 use geometry_cache::{GeometryCache, release_geometry_cache};
 use setup::{setup, update_hint};
 
@@ -52,7 +49,6 @@ impl Plugin for DemoScenePlugin {
         app.init_resource::<GeometryCache>()
             .init_resource::<SurfaceMeshCache>()
             .init_resource::<DetailStats>()
-            .init_resource::<DetailMeshCache>()
             .init_resource::<RimMaterials>()
             .add_systems(Startup, (setup, warm_rim_pipeline))
             .add_systems(Update, (instantiate_pending, update_hint).chain())

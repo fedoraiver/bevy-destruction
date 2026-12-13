@@ -11,14 +11,14 @@ use crate::{
     interaction::build_bond_feedback,
     physics,
     scene::{BondInstance, BuildingInstance, ChunkInstance, PatchInstance},
-    stress::{self, NodeLoad, node_center},
+    stress::{self, NodeLoad, SolverSettings, node_center},
     structure,
     vfx::BreakBurst,
 };
 
 use super::{
-    BondLoadState, StaticComponentCache, StressCache, StressComponentReport, StressSettings,
-    StressState, StructuralLoads,
+    BondLoadState, StaticComponentCache, StressCache, StressComponentReport, StressInputs,
+    StressSettings, StressState, StructuralLoads,
 };
 
 fn hash_weight(chunk: &ChunkInstance, hash: &mut impl Hasher) {
@@ -28,6 +28,22 @@ fn hash_weight(chunk: &ChunkInstance, hash: &mut impl Hasher) {
         .to_array()
         .map(f32::to_bits)
         .hash(hash);
+}
+
+// 两级缓存都只记录影响内力的参数，断裂阈值变化时仍可复用解。
+fn hash_solver_inputs(gravity: Vec3, solver: &SolverSettings, hash: &mut impl Hasher) {
+    for value in gravity.to_array() {
+        value.to_bits().hash(hash);
+    }
+    solver.max_iterations.hash(hash);
+    solver.relative_tolerance.to_bits().hash(hash);
+}
+
+fn hash_load(id: &str, load: &NodeLoad, hash: &mut impl Hasher) {
+    id.hash(hash);
+    for value in load.force.into_iter().chain(load.moment) {
+        value.to_bits().hash(hash);
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -55,7 +71,6 @@ pub(crate) fn update_stress(
     }
     let dt = time.delta_secs_f64();
     let now = time.elapsed_secs_f64();
-    let settings_tick = settings.last_changed().get();
     let empty_loads = BTreeMap::new();
     for (building, instance, mut state, loads) in &mut buildings {
         if instance.bounds.is_none() || instance.error.is_some() {
@@ -66,7 +81,6 @@ pub(crate) fn update_stress(
         {
             state.last_broken.clear();
         }
-        let source_tick = instance.last_changed().get();
         let Some(asset) = assets.get(&instance.asset) else {
             if state.is_none() {
                 commands.entity(building).insert(StressState::default());
@@ -77,30 +91,27 @@ pub(crate) fn update_stress(
             .compute_global_transform(building)
             .expect("A loaded building has a valid transform hierarchy")
             .compute_transform();
-        let local_gravity = root.rotation.conjugate() * gravity.0;
-        // An absent component has a distinct version so removal invalidates only this building.
-        let loads_tick = loads.as_ref().map(|loads| loads.last_changed());
-        let unchanged = state.as_ref().is_some_and(|state| {
-            state.inputs_current(source_tick, loads_tick, settings_tick, local_gravity)
-        });
-        let retry = state.as_ref().is_some_and(|state| {
-            state.cache.is_some_and(|cache| now >= cache.retry_at)
-                && state.reports.iter().any(|report| !report.valid)
-        });
-        // Leave the component's change tick intact on quiet steps. Damage and retries
-        // still need the fixed clock even when all structural inputs are unchanged.
-        if unchanged
-            && !retry
-            && state
-                .as_ref()
-                .is_some_and(|state| !state.requires_damage_update)
-        {
-            continue;
-        }
+        let inputs = StressInputs::new(
+            &instance,
+            loads.as_ref(),
+            &settings,
+            root.rotation,
+            gravity.0,
+        );
+        let local_gravity = inputs.gravity;
         let mut initial_state = None;
-        let state = match state.as_deref_mut() {
-            Some(state) => state,
-            None => initial_state.insert(StressState::default()),
+        let (state, unchanged, retry) = if let Some(state) = state {
+            let unchanged = state.inputs_current(&inputs);
+            let retry = state.cache.is_some_and(|cache| now >= cache.retry_at)
+                && state.reports.iter().any(|report| !report.valid);
+            // 复用内力时仍要推进损伤和失败重试。其余固定步避免可变解引用，
+            // 保留变更版本，让 HUD 跳过无变化的状态。
+            if unchanged && !retry && !state.requires_damage_update {
+                continue;
+            }
+            (state.into_inner(), unchanged, retry)
+        } else {
+            (initial_state.insert(StressState::default()), false, false)
         };
         let loads = loads
             .as_deref()
@@ -129,16 +140,9 @@ pub(crate) fn update_stress(
             bond_states
                 .insert(instance.bond_states(bond_active))
                 .hash(&mut hash);
-            for value in local_gravity.to_array() {
-                value.to_bits().hash(&mut hash);
-            }
-            settings.solver.max_iterations.hash(&mut hash);
-            settings.solver.relative_tolerance.to_bits().hash(&mut hash);
+            hash_solver_inputs(local_gravity, &settings.solver, &mut hash);
             for (id, load) in loads {
-                id.hash(&mut hash);
-                for value in load.force.into_iter().chain(load.moment) {
-                    value.to_bits().hash(&mut hash);
-                }
+                hash_load(id, load, &mut hash);
             }
             hash.finish()
         };
@@ -175,15 +179,7 @@ pub(crate) fn update_stress(
                 let mut component_hash = std::hash::DefaultHasher::new();
                 instance.asset.id().hash(&mut component_hash);
                 component.chunks.hash(&mut component_hash);
-                for value in local_gravity.to_array() {
-                    value.to_bits().hash(&mut component_hash);
-                }
-                settings.solver.max_iterations.hash(&mut component_hash);
-                settings
-                    .solver
-                    .relative_tolerance
-                    .to_bits()
-                    .hash(&mut component_hash);
+                hash_solver_inputs(local_gravity, &settings.solver, &mut component_hash);
                 for bond in &asset.manifest.bonds {
                     if component.chunks.binary_search(&bond.a).is_ok()
                         && component.chunks.binary_search(&bond.b).is_ok()
@@ -195,10 +191,7 @@ pub(crate) fn update_stress(
                 for id in &component.chunks {
                     hash_weight(chunk_at(instance.chunks[id]), &mut component_hash);
                     if let Some(load) = loads.get(id) {
-                        id.hash(&mut component_hash);
-                        for value in load.force.into_iter().chain(load.moment) {
-                            value.to_bits().hash(&mut component_hash);
-                        }
+                        hash_load(id, load, &mut component_hash);
                     }
                 }
                 let component_key = component_hash.finish();
@@ -331,7 +324,7 @@ pub(crate) fn update_stress(
         if recompute
             || state
                 .cache
-                .is_none_or(|cache| cache.settings_tick != settings_tick)
+                .is_none_or(|cache| cache.settings_tick != inputs.settings_tick)
         {
             state.requires_damage_update = state.bonds.iter().any(|(id, bond)| {
                 bond.valid
@@ -343,9 +336,9 @@ pub(crate) fn update_stress(
         }
         state.cache = Some(StressCache {
             key,
-            source_tick,
-            loads_tick,
-            settings_tick,
+            source_tick: inputs.source_tick,
+            loads_tick: inputs.loads_tick,
+            settings_tick: inputs.settings_tick,
             gravity: local_gravity,
             retry_at: if recompute {
                 now + 1.0

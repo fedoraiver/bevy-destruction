@@ -10,14 +10,13 @@ from bevy_acceptance import assert_that
 
 from collapse import select_support
 from gameplay import FIXTURE_CAMERA, LOWER_WALL
-from physics_fixture import IMPACTS, STRESS, building_geometry, component, cut, load_manifest, paused_physics
+from physics_fixture import STRESS, building_geometry, component, cut, load_manifest, paused_physics
 from runtime import place_camera, resource, rows, wait_for_building
 
 
 CASES = {
     "profile": "Measure consecutive real frame intervals and process CPU time after warmup.",
 }
-FRAME_PROFILE = "bevy_destruction_acceptance::FrameProfile"
 WARMUP_FRAMES = 120
 SAMPLE_SECONDS = 3.0
 
@@ -49,8 +48,8 @@ def exercise(game, scenario, options):
         evidence["initial"] = wait_for_building(game, scenario)
         if options.damage:
             evidence["fixture"] = place_camera(game, FIXTURE_CAMERA, LOWER_WALL)
-        target = game.resource(FRAME_PROFILE)["frames"] + WARMUP_FRAMES
-        game.wait(lambda: game.resource(FRAME_PROFILE)["frames"] >= target, "pipeline warmup")
+        target = resource(game, "frame_profile")["frames"] + WARMUP_FRAMES
+        game.wait(lambda: resource(game, "frame_profile")["frames"] >= target, "pipeline warmup")
         process = psutil.Process(game.pid)
         root = evidence["initial"]["building"]
         # Preparing a support cut takes many BRP writes. Start timing just before
@@ -63,7 +62,7 @@ def exercise(game, scenario, options):
                 cut(game, root, building, manifest, removed=support_ids)
                 evidence["retained_support_path"] = path
                 evidence["removed_ids"] = sorted(support_ids)
-            first = game.resource(FRAME_PROFILE)["frames"]
+            first = resource(game, "frame_profile")["frames"]
             cpu_start = cpu_seconds(process)
             start = time.monotonic()
         if options.damage:
@@ -71,7 +70,7 @@ def exercise(game, scenario, options):
                 pass
         # No BRP reads during the sample. Keep long frames, including the destruction step.
         time.sleep(max(0.0, SAMPLE_SECONDS - (time.monotonic() - start)))
-        profile = game.resource(FRAME_PROFILE)
+        profile = resource(game, "frame_profile")
         elapsed = time.monotonic() - start
         cpu = cpu_seconds(process) - cpu_start
         summary = frame_summary(first, profile)
@@ -90,7 +89,7 @@ def exercise(game, scenario, options):
         if options.collapse:
             assert_that(removed == len(evidence["removed_ids"]), "Unexpected support removal count")
             evidence["overload_breaks"] = component(game, root, STRESS)["broken_total"]
-            evidence["impacts"] = game.resource(IMPACTS)
+            evidence["impacts"] = resource(game, "impact_stats")
             assert_that(evidence["overload_breaks"] > 0, "The retained support did not fail")
 
 

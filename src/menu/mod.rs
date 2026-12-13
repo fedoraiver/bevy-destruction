@@ -40,7 +40,7 @@ pub(crate) struct PauseMenu {
     status: String,
 }
 
-#[derive(Clone, Copy, Message)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Message)]
 enum MenuAction {
     Resume,
     Reload,
