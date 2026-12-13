@@ -7,7 +7,7 @@ use crate::{
     asset::{DestructibleAsset, SurfaceRole, mesh_triangles, resolve_building},
     debug::fracture_edges,
     fracture_detail::{SurfaceGeometry, build_patches},
-    material::{BuildingMaterial, SurfaceMeshCache, building_material},
+    material::{BuildingMaterial, SurfaceMeshCache, building_material, compatible_surfaces},
     menu::PendingReload,
     physics::NeedsClusterRebuild,
     settings::DemoSettings,
@@ -15,7 +15,9 @@ use crate::{
 
 use super::{
     BuildingBounds, BuildingInstance, ChunkIdentity, ChunkInstance, ChunkPrimitive, DetailStats,
-    chunk_collider, chunk_mass_properties, details::RimMaterials, geometry_cache::GeometryCache,
+    chunk_collider, chunk_mass_properties,
+    details::RimMaterials,
+    geometry_cache::{GeometryCache, SurfaceSource},
     spawn_bonds, spawn_patches,
 };
 
@@ -138,17 +140,32 @@ pub(crate) fn instantiate_pending(
         let mask_started = bevy::platform::time::Instant::now();
         let sources = prepared.iter().flat_map(|(chunk, ..)| {
             let record = &asset.manifest.chunks[chunk.record_index];
+            // Keep arbitrary multi-material imports on the original per-primitive path.
+            let fracture = match chunk.primitives.as_slice() {
+                [outer, inner]
+                    if outer.surface_role == SurfaceRole::Exterior
+                        && inner.surface_role == SurfaceRole::Fracture
+                        && outer
+                            .material
+                            .as_ref()
+                            .and_then(|h| gltf_materials.get(h))
+                            .zip(inner.material.as_ref().and_then(|h| gltf_materials.get(h)))
+                            .is_some_and(|(a, b)| compatible_surfaces(a, b)) =>
+                {
+                    Some(&inner.mesh)
+                }
+                _ => None,
+            };
             chunk
                 .primitives
                 .iter()
                 .filter(|primitive| primitive.surface_role == SurfaceRole::Exterior)
-                .map(move |primitive| {
-                    (
-                        chunk.record_index,
-                        primitive.mesh.clone(),
-                        record.transform(),
-                        record.id.clone(),
-                    )
+                .map(move |primitive| SurfaceSource {
+                    index: chunk.record_index,
+                    chunk: &record.id,
+                    transform: record.transform(),
+                    exterior: &primitive.mesh,
+                    fracture,
                 })
         });
         let masks = match cache.prepare_surface_masks(
@@ -191,7 +208,10 @@ pub(crate) fn instantiate_pending(
                 ))
                 .id();
             for (i, primitive) in chunk.primitives.iter().enumerate() {
-                let fracture = primitive.surface_role == crate::asset::SurfaceRole::Fracture;
+                let fracture = primitive.surface_role == SurfaceRole::Fracture;
+                if fracture && masks.combined_chunks.contains(&chunk.record_index) {
+                    continue;
+                }
                 let key = (
                     record.material.clone(),
                     primitive.material.as_ref().map(|m| m.id()),

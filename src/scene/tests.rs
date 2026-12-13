@@ -78,7 +78,15 @@ fn source_masks_share_asset_buffers_and_keep_exact_source_geometry() {
             .transformed_by(local),
     );
     let original = mesh_triangles(meshes.get(&source).unwrap()).unwrap();
-    let sources = || [(0, source.clone(), record.transform(), record.id.clone())];
+    let sources = || {
+        [geometry_cache::SurfaceSource {
+            index: 0,
+            chunk: &record.id,
+            transform: record.transform(),
+            exterior: &source,
+            fracture: None,
+        }]
+    };
     let prepared = cache
         .prepare_surface_masks(
             mask_asset(1),
@@ -141,6 +149,7 @@ fn contact_geometry_cache_evicts_only_removed_or_modified_asset_domains() {
                 asset,
                 SurfaceMasks {
                     meshes: BTreeMap::new(),
+                    combined_chunks: default(),
                     buffer: Handle::default(),
                 },
             );

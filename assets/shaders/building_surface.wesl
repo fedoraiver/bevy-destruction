@@ -30,7 +30,8 @@ var<storage, read> contact_mask: array<vec4<f32>>;
 
 fn inside_contact(position: vec3<f32>, encoded_header: f32) -> bool {
     if encoded_header < 0.5 {
-        return false;
+        // Merged fracture triangles use -1. The empty exterior list uses 0.
+        return encoded_header < -0.5;
     }
     let header = u32(round(encoded_header));
     let count = u32(contact_mask[header].x);
