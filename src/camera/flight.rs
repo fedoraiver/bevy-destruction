@@ -47,40 +47,43 @@ pub(crate) fn move_camera(
     buttons: Res<ButtonInput<MouseButton>>,
     mouse: Res<AccumulatedMouseMotion>,
     mut control: ResMut<CameraControl>,
-    mut windows: Query<(&Window, &mut CursorOptions)>,
+    window: Single<(&Window, &mut CursorOptions)>,
     mut cameras: Query<(&mut Transform, &mut FreeCamera), With<DemoCamera>>,
     mut crosshairs: Query<&mut Visibility, With<Crosshair>>,
 ) {
-    let Ok((window, mut cursor)) = windows.single_mut() else {
-        return;
-    };
-    control.suppress_click = false;
-    if menu.is_some_and(|menu| menu.open) {
-        control.captured = false;
-        control.suppress_click = true;
+    let (window, mut cursor) = window.into_inner();
+    let (captured, suppress_click) = if menu.is_some_and(|menu| menu.open) {
+        (false, true)
     } else if !window.focused {
-        control.captured = false;
+        (false, false)
     } else if keys.just_pressed(KeyCode::Tab) {
-        control.captured = !control.captured;
-        control.suppress_click = true;
+        (!control.captured, true)
     } else if !control.captured && buttons.just_pressed(MouseButton::Left) {
-        control.captured = true;
-        control.suppress_click = true;
-    }
-    cursor.grab_mode = if control.captured {
+        (true, true)
+    } else {
+        (control.captured, false)
+    };
+    control.set_if_neq(CameraControl {
+        captured,
+        suppress_click,
+    });
+    let grab_mode = if captured {
         CursorGrabMode::Locked
     } else {
         CursorGrabMode::None
     };
-    cursor.visible = !control.captured;
+    if cursor.grab_mode != grab_mode || cursor.visible == captured {
+        cursor.grab_mode = grab_mode;
+        cursor.visible = !captured;
+    }
     for mut visibility in &mut crosshairs {
-        *visibility = if control.captured {
+        visibility.set_if_neq(if captured {
             Visibility::Visible
         } else {
             Visibility::Hidden
-        };
+        });
     }
-    if !control.captured || control.suppress_click {
+    if !control.accepts_input() {
         return;
     }
     let input = FlightInput {
@@ -89,15 +92,7 @@ pub(crate) fn move_camera(
     };
     for (mut transform, mut camera) in &mut cameras {
         if camera.initialized {
-            apply_flight(
-                &mut transform,
-                &mut camera,
-                FlightInput {
-                    movement: input.movement,
-                    mouse: input.mouse,
-                },
-                time.delta_secs(),
-            );
+            apply_flight(&mut transform, &mut camera, input, time.delta_secs());
         }
     }
 }

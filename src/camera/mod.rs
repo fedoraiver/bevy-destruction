@@ -46,7 +46,7 @@ pub struct FreeCamera {
 #[derive(Component)]
 pub struct Crosshair;
 
-#[derive(Resource)]
+#[derive(Resource, PartialEq, Eq)]
 #[cfg_attr(feature = "acceptance-test", derive(Reflect), reflect(Resource))]
 pub struct CameraControl {
     pub captured: bool,
@@ -62,7 +62,13 @@ impl Default for CameraControl {
     }
 }
 
-#[derive(Default)]
+impl CameraControl {
+    pub(crate) fn accepts_input(&self) -> bool {
+        self.captured && !self.suppress_click
+    }
+}
+
+#[derive(Default, Clone, Copy)]
 pub struct FlightInput {
     pub movement: Vec3,
     pub mouse: Vec2,
