@@ -54,7 +54,9 @@ pub(crate) fn move_camera(
     let Ok((window, mut cursor)) = windows.single_mut() else {
         return;
     };
-    control.suppress_click = false;
+    if control.suppress_click {
+        control.suppress_click = false;
+    }
     if menu.is_some_and(|menu| menu.open) {
         control.captured = false;
         control.suppress_click = true;
@@ -67,18 +69,21 @@ pub(crate) fn move_camera(
         control.captured = true;
         control.suppress_click = true;
     }
-    cursor.grab_mode = if control.captured {
+    let grab_mode = if control.captured {
         CursorGrabMode::Locked
     } else {
         CursorGrabMode::None
     };
-    cursor.visible = !control.captured;
+    if cursor.grab_mode != grab_mode || cursor.visible == control.captured {
+        cursor.grab_mode = grab_mode;
+        cursor.visible = !control.captured;
+    }
     for mut visibility in &mut crosshairs {
-        *visibility = if control.captured {
+        visibility.set_if_neq(if control.captured {
             Visibility::Visible
         } else {
             Visibility::Hidden
-        };
+        });
     }
     if !control.captured || control.suppress_click {
         return;
@@ -87,6 +92,9 @@ pub(crate) fn move_camera(
         movement: keyboard_movement(&keys),
         mouse: mouse.delta,
     };
+    if input.mouse == Vec2::ZERO && input.movement == Vec3::ZERO {
+        return;
+    }
     for (mut transform, mut camera) in &mut cameras {
         if camera.initialized {
             apply_flight(

@@ -50,6 +50,39 @@ fn controller_frame(app: &mut App) {
 }
 
 #[test]
+fn idle_input_leaves_camera_and_cursor_unchanged() {
+    let (mut app, window, camera, crosshair) = controller_app();
+    controller_frame(&mut app);
+    let changes = |world: &World| {
+        [
+            world
+                .entity(camera)
+                .get_ref::<Transform>()
+                .unwrap()
+                .last_changed(),
+            world
+                .entity(camera)
+                .get_ref::<FreeCamera>()
+                .unwrap()
+                .last_changed(),
+            world
+                .entity(window)
+                .get_ref::<CursorOptions>()
+                .unwrap()
+                .last_changed(),
+            world
+                .entity(crosshair)
+                .get_ref::<Visibility>()
+                .unwrap()
+                .last_changed(),
+        ]
+    };
+    let idle = changes(app.world());
+    controller_frame(&mut app);
+    assert_eq!(changes(app.world()), idle);
+}
+
+#[test]
 fn focus_loss_stops_flight_and_recapture_consumes_the_click_and_motion() {
     let (mut app, window, camera, crosshair) = controller_app();
     controller_frame(&mut app);

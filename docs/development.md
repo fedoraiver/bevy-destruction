@@ -8,6 +8,8 @@
 
 游戏库的 `build_app()` 用内置的 `DemoSettings` 默认值装配桌面窗口和业务插件。桌面入口在此基础上安装 Bevy `SettingsPlugin`，读取用户设置并应用承载与特效开关。无窗入口单独装配引擎、设置和业务插件，使用逻辑窗口与离屏渲染。增加两种入口都需要的业务插件时，同步更新两处装配。[桌面装配](../apps/game/src/lib.rs) · [桌面启动](../apps/game/src/main.rs) · [无窗入口](../apps/acceptance/src/main.rs)
 
+两个入口都在插件装配末尾调用 `configure_demo_schedules`。演示中有大量短系统和显式顺序约束，`PreUpdate`、`Update`、`PostUpdate`、`FixedFirst` 到 `FixedLast` 的五个固定调度及渲染子应用的 `Render` 各自在所属线程顺序执行，减少线程唤醒和同步开销。Bevy 任务池、渲染流水线和系统内部的并行工作仍然启用。独立使用业务插件时由宿主选择执行器。加入能并行执行的重型系统后，用相同构建和场景复测调度选择。[执行器配置](../apps/game/src/lib.rs) · [离屏性能](testing.md#离屏性能)
+
 桌面和无窗程序都把启动工作目录下的 `assets/` 解析为绝对路径。Python 验收从仓库根目录启动子进程，Cargo 从 `apps/game` 运行游戏库测试。测试在运行时读取仓库资产时通过 `../../assets` 定位。`include_str!` 等编译期嵌入路径相对于声明所在的源码文件。移动读取资产的代码和夹具时，核对这两类路径。[Python 启动配置](../scripts/acceptance/run.py) · [测试资产入口](../src/test_fixtures.rs) · [编译期嵌入示例](../src/projectiles/tests.rs)
 
 默认开发构建为 `bevy-destruction`、`avian3d` 和 `parry3d` 使用 `opt-level = 2`，以降低结构求解和碰撞开销，并保留开发构建的调试信息与断言。[开发构建配置](../Cargo.toml)

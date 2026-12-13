@@ -10,7 +10,7 @@ use bevy_destruction::{
     DestructibleAssetPlugin, DestructionPhysicsPlugin, DustMaterialPlugin, ForceDebugPlugin,
     FractureDebugPlugin, FreeCameraPlugin, InteractionPlugin, PauseMenuPlugin, PhysicsPlugins,
     ProjectilePlugin, SETTINGS_APP_NAME, StressRuntimePlugin, StressSettings, VfxPlugin,
-    VfxSettings,
+    VfxSettings, configure_demo_schedules,
 };
 
 // Keep BRP polling out of the measured frames. Only the uncapped runner needs this history.
@@ -100,6 +100,7 @@ fn main() -> AppExit {
             StressRuntimePlugin,
             ProjectilePlugin,
             PauseMenuPlugin,
+            configure_demo_schedules,
         ));
     app.run()
 }
