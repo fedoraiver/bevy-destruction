@@ -39,6 +39,33 @@ fn bond_active(world: &World, root: Entity, id: &str) -> bool {
 }
 
 #[test]
+fn quiet_steps_keep_the_cached_stress_tick_until_the_inputs_change() {
+    let mut app = app(60.0);
+    let root = spawn_beam(app.world_mut(), Vec3::ZERO);
+    tick(&mut app, 4);
+    let changed = |app: &App| {
+        app.world()
+            .entity(root)
+            .get_ref::<StressState>()
+            .unwrap()
+            .last_changed()
+    };
+    let initial = changed(&app);
+    tick(&mut app, 65);
+    assert_eq!(changed(&app), initial);
+    app.world_mut().resource_mut::<Gravity>().0 *= 1.1;
+    tick(&mut app, 1);
+    assert_ne!(changed(&app), initial);
+    assert_eq!(
+        app.world()
+            .get::<StressState>(root)
+            .unwrap()
+            .numerical_solves,
+        2
+    );
+}
+
+#[test]
 fn overload_releases_a_still_connected_beam_and_keeps_shared_asset_instance_stable() {
     let mut app = app(60.0);
     app.world_mut()

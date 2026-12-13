@@ -61,16 +61,15 @@ pub(crate) fn update_stress(
         if instance.bounds.is_none() || instance.error.is_some() {
             continue;
         }
-        let mut initial_state = None;
-        let state = match state.as_deref_mut() {
-            Some(state) => state,
-            None => initial_state.insert(StressState::default()),
-        };
-        state.last_broken.clear();
+        if let Some(state) = &mut state
+            && !state.last_broken.is_empty()
+        {
+            state.last_broken.clear();
+        }
         let source_tick = instance.last_changed().get();
         let Some(asset) = assets.get(&instance.asset) else {
-            if let Some(state) = initial_state {
-                commands.entity(building).insert(state);
+            if state.is_none() {
+                commands.entity(building).insert(StressState::default());
             }
             continue;
         };
@@ -81,6 +80,28 @@ pub(crate) fn update_stress(
         let local_gravity = root.rotation.conjugate() * gravity.0;
         // An absent component has a distinct version so removal invalidates only this building.
         let loads_tick = loads.as_ref().map(|loads| loads.last_changed());
+        let unchanged = state.as_ref().is_some_and(|state| {
+            state.inputs_current(source_tick, loads_tick, settings_tick, local_gravity)
+        });
+        let retry = state.as_ref().is_some_and(|state| {
+            state.cache.is_some_and(|cache| now >= cache.retry_at)
+                && state.reports.iter().any(|report| !report.valid)
+        });
+        // Leave the component's change tick intact on quiet steps. Damage and retries
+        // still need the fixed clock even when all structural inputs are unchanged.
+        if unchanged
+            && !retry
+            && state
+                .as_ref()
+                .is_some_and(|state| !state.requires_damage_update)
+        {
+            continue;
+        }
+        let mut initial_state = None;
+        let state = match state.as_deref_mut() {
+            Some(state) => state,
+            None => initial_state.insert(StressState::default()),
+        };
         let loads = loads
             .as_deref()
             .map_or(&empty_loads, |loads| &loads.by_chunk);
@@ -92,7 +113,6 @@ pub(crate) fn update_stress(
                 .active
         };
         let mut bond_states = None;
-        let unchanged = state.inputs_current(source_tick, loads_tick, settings_tick, local_gravity);
         let key = if unchanged {
             state.cache.unwrap().key
         } else {
@@ -122,8 +142,6 @@ pub(crate) fn update_stress(
             }
             hash.finish()
         };
-        let retry = state.reports.iter().any(|report| !report.valid)
-            && state.cache.is_some_and(|cache| now >= cache.retry_at);
         let recompute = state.cache.is_none_or(|cache| cache.key != key) || retry;
         if recompute {
             let bond_states = bond_states.get_or_insert_with(|| instance.bond_states(bond_active));

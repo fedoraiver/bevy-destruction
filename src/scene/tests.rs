@@ -244,6 +244,65 @@ fn remove_chunk(world: &mut World, root: Entity, id: &str) {
     world.entity_mut(root).insert(RefreshDamageDetails);
 }
 
+#[test]
+fn hint_refreshes_on_damage_stress_removal_and_reload() {
+    use crate::{menu::PendingReload, physics::NeedsClusterRebuild, stress_runtime::StressState};
+
+    let mut app = App::new();
+    app.add_systems(Update, update_hint);
+    let root = spawn_instance(app.world_mut(), shared_patches());
+    app.world_mut()
+        .get_mut::<BuildingInstance>(root)
+        .unwrap()
+        .bounds = Some(BuildingBounds {
+        min: Vec3::ZERO,
+        max: Vec3::ONE,
+    });
+    app.world_mut()
+        .entity_mut(root)
+        .insert(StressState::default());
+    let hint = app.world_mut().spawn((Text::default(), setup::Hint)).id();
+    let mut next = BuildingInstance::pending(Handle::default());
+    next.error = Some("test failure".into());
+    let replacement = app
+        .world_mut()
+        .spawn((
+            next,
+            PendingReload {
+                settings: DemoSettings::default(),
+            },
+        ))
+        .id();
+    app.update();
+    let text = app.world().get::<Text>(hint).unwrap();
+    assert!(text.0.contains("3/3 chunks"));
+    assert!(text.0.contains("Stress:"));
+
+    remove_chunk(app.world_mut(), root, "b");
+    app.world_mut().entity_mut(root).insert(NeedsClusterRebuild);
+    app.update();
+    assert!(
+        app.world()
+            .get::<Text>(hint)
+            .unwrap()
+            .0
+            .contains("2/3 chunks")
+    );
+    app.world_mut().entity_mut(root).remove::<StressState>();
+    app.update();
+    assert!(!app.world().get::<Text>(hint).unwrap().0.contains("Stress:"));
+
+    app.world_mut().despawn(root);
+    app.world_mut()
+        .entity_mut(replacement)
+        .remove::<PendingReload>();
+    app.update();
+    assert_eq!(
+        app.world().get::<Text>(hint).unwrap().0,
+        "Building error: test failure"
+    );
+}
+
 fn detail_entity(world: &World, chunk: Entity) -> Option<Entity> {
     world
         .get::<Children>(chunk)?
