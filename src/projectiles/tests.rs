@@ -226,6 +226,14 @@ fn scene_reset_clears_old_state_before_firing_in_the_same_update() {
                 .chain(),
         );
     let world = app.world_mut();
+    let reset_key = world.event_key::<ResetProjectiles>().unwrap();
+    let (name, observer) = world
+        .query::<(&Name, &Observer)>()
+        .iter(world)
+        .find(|(_, observer)| observer.descriptor().event_keys().contains(&reset_key))
+        .expect("Named observer for projectile resets");
+    assert_eq!(name.as_str(), "Reset projectiles");
+    assert!(observer.descriptor().entities().is_empty());
     world.spawn((
         Name::new("Scene reset input window"),
         Window {
