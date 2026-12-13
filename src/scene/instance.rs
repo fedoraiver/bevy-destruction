@@ -170,6 +170,7 @@ pub(crate) fn instantiate_pending(
         };
         stats.cache_build_ms += mask_started.elapsed().as_secs_f64() * 1000.0;
         let mut ready = BuildingInstance::pending(instance.asset.clone());
+        ready.scene_slot = instance.scene_slot;
         let mut material_cache = BTreeMap::new();
         let mut primitive_count = 0;
         for (chunk, collider, density, mass_properties, edges) in prepared {

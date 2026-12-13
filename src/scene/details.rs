@@ -11,6 +11,7 @@ use bevy::{
 use crate::{
     fracture_detail::{ContactPatch, detail_mesh},
     material::{BuildingMaterial, rim_material, surface_coordinates},
+    menu::PendingReload,
     settings::DemoSettings,
 };
 
@@ -143,7 +144,7 @@ pub(super) fn maintain_rim_warmup(
 pub(super) fn update_details(
     mut commands: Commands,
     settings: Res<DemoSettings>,
-    instances: Query<(Entity, &BuildingInstance)>,
+    instances: Query<(&BuildingInstance, Has<PendingReload>)>,
     dirty: Query<Entity, (With<BuildingInstance>, With<RefreshDamageDetails>)>,
     chunks: Query<(&ChunkInstance, Option<&Children>)>,
     bonds: Query<&BondInstance>,
@@ -169,13 +170,10 @@ pub(super) fn update_details(
     let start = bevy::platform::time::Instant::now();
     let mut triangle_count = 0;
     let mut mesh_count = 0;
-    let mut instance_ids = instances
-        .iter()
-        .map(|(entity, _)| entity)
-        .collect::<Vec<_>>();
-    instance_ids.sort_by_key(|entity| entity.to_bits());
-    for instance_id in instance_ids {
-        let (_, instance) = instances.get(instance_id).unwrap();
+    // The triangle budget applies to all buildings, including those without a refresh request.
+    let mut buildings = instances.iter().collect::<Vec<_>>();
+    buildings.sort_by_key(|(instance, pending)| (*pending, instance.scene_slot));
+    for (instance, _) in buildings {
         let Some(&first) = instance.patches.first() else {
             continue;
         };

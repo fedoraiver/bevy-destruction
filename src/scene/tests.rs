@@ -201,6 +201,7 @@ fn shared_patches() -> Arc<Vec<ContactPatch>> {
 fn spawn_instance(world: &mut World, patches: Arc<Vec<ContactPatch>>) -> Entity {
     let root = world.spawn((Transform::IDENTITY, Visibility::Visible)).id();
     let mut instance = BuildingInstance::pending(Handle::default());
+    instance.scene_slot = world.query::<&BuildingInstance>().iter(world).count();
     for id in ["a", "b", "c"] {
         let entity = world
             .spawn((
@@ -272,6 +273,35 @@ fn detail_snapshot(world: &World, root: Entity) -> Vec<(String, Vec<String>, Vec
             Some((id.clone(), detail.patch_ids.clone(), positions.clone()))
         })
         .collect()
+}
+
+#[test]
+fn rim_budget_follows_scene_slots_even_when_buildings_spawn_in_reverse_order() {
+    let mut app = detail_app();
+    let mut patches = shared_patches();
+    let patch = &mut Arc::get_mut(&mut patches).unwrap()[0];
+    // 两栋各占超过全场 180,000 个三角形预算的一半，只有一栋能显示边带。
+    let triangles = crate::fracture_detail::detail_mesh(patch, "a")
+        .unwrap()
+        .count_vertices()
+        / 3;
+    let rim = patch.rims[0].clone();
+    patch.rims.resize(90_000 / triangles + 1, rim);
+    let first = spawn_instance(app.world_mut(), patches.clone());
+    let second = spawn_instance(app.world_mut(), patches);
+    for (root, slot) in [(first, 1), (second, 0)] {
+        let world = app.world_mut();
+        world.get_mut::<BuildingInstance>(root).unwrap().scene_slot = slot;
+        remove_chunk(world, root, "b");
+    }
+    app.update();
+    let has_rim = |root| {
+        let chunk = app.world().get::<BuildingInstance>(root).unwrap().chunks["a"];
+        detail_entity(app.world(), chunk).is_some()
+    };
+    assert!(!has_rim(first));
+    assert!(has_rim(second));
+    assert_eq!(app.world().resource::<DetailStats>().active_meshes, 1);
 }
 
 #[test]
