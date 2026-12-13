@@ -48,7 +48,12 @@ fn building_load_changes_hide_only_its_stale_force_results_until_the_next_fixed_
         .insert_resource(TimeUpdateStrategy::ManualDuration(step))
         .init_gizmo_group::<ForceGizmos>()
         .add_plugins((DestructionPhysicsPlugin, StressRuntimePlugin))
-        .add_systems(PostUpdate, draw.after(TransformSystems::Propagate));
+        .add_systems(
+            PostUpdate,
+            (prune_samples, draw)
+                .chain()
+                .after(TransformSystems::Propagate),
+        );
     app.finish();
     app.cleanup();
     app.update();

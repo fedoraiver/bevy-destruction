@@ -53,43 +53,43 @@ pub fn bond_signature<'a>(bonds: impl IntoIterator<Item = (&'a str, bool)>) -> u
     hash.finish()
 }
 
-impl ForceSamples {
-    pub fn record_force(&mut self, sample: DynamicForceSample) {
-        self.dynamic
-            .retain(|old| (old.building, old.body) != (sample.building, sample.body));
-        self.dynamic.push_back(sample);
-        while self.dynamic.len() > MAX_FORCE_SAMPLES {
-            self.dynamic.pop_front();
-        }
+fn push_bounded<T>(queue: &mut VecDeque<T>, value: T, limit: usize) {
+    queue.push_back(value);
+    while queue.len() > limit {
+        queue.pop_front();
     }
+}
 
-    pub fn record_impulse(&mut self, sample: ImpulseSample) {
-        self.impulses.push_back(sample);
-        while self.impulses.len() > MAX_IMPULSE_SAMPLES {
-            self.impulses.pop_front();
-        }
-    }
+/// 每个刚体只显示最近一次动态求解的样本。
+pub(crate) fn record_force(samples: &mut ForceSamples, sample: DynamicForceSample) {
+    samples
+        .dynamic
+        .retain(|old| (old.building, old.body) != (sample.building, sample.body));
+    push_bounded(&mut samples.dynamic, sample, MAX_FORCE_SAMPLES);
+}
 
-    pub fn prune(
-        &mut self,
-        now: f64,
-        mut force_current: impl FnMut(&DynamicForceSample) -> bool,
-        mut impulse_current: impl FnMut(&ImpulseSample) -> bool,
-    ) {
-        self.dynamic.retain(|sample| {
-            (0.0..=FORCE_SAMPLE_SECONDS).contains(&(now - sample.captured_at))
-                && force_current(sample)
-        });
-        self.impulses.retain(|sample| {
-            (0.0..=IMPULSE_SAMPLE_SECONDS).contains(&(now - sample.captured_at))
-                && impulse_current(sample)
-        });
-    }
+pub(crate) fn record_impulse(samples: &mut ForceSamples, sample: ImpulseSample) {
+    push_bounded(&mut samples.impulses, sample, MAX_IMPULSE_SAMPLES);
+}
 
-    pub fn clear(&mut self) {
-        self.dynamic.clear();
-        self.impulses.clear();
-    }
+pub(crate) fn prune(
+    samples: &mut ForceSamples,
+    now: f64,
+    mut force_current: impl FnMut(&DynamicForceSample) -> bool,
+    mut impulse_current: impl FnMut(&ImpulseSample) -> bool,
+) {
+    samples.dynamic.retain(|sample| {
+        (0.0..=FORCE_SAMPLE_SECONDS).contains(&(now - sample.captured_at)) && force_current(sample)
+    });
+    samples.impulses.retain(|sample| {
+        (0.0..=IMPULSE_SAMPLE_SECONDS).contains(&(now - sample.captured_at))
+            && impulse_current(sample)
+    });
+}
+
+pub(crate) fn clear(samples: &mut ForceSamples) {
+    samples.dynamic.clear();
+    samples.impulses.clear();
 }
 
 #[cfg(test)]

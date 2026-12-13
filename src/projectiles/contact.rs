@@ -5,7 +5,7 @@ use bevy::{ecs::system::SystemParam, prelude::*, transform::helper::TransformHel
 
 use crate::{
     asset::DestructibleAsset,
-    force_samples::{ForceCapture, ForceSamples, ImpulseSample, MAX_IMPULSE_SAMPLES},
+    force_samples::{self, ForceCapture, ForceSamples, ImpulseSample, MAX_IMPULSE_SAMPLES},
     interaction::build_bond_feedback,
     physics::{Cluster, NeedsClusterRebuild},
     scene::{
@@ -184,7 +184,7 @@ pub(super) fn impact_damage(
     state.shocks.extend(shocks.into_values());
     if let Some(samples) = &mut samples {
         for sample in impulse_samples {
-            samples.record_impulse(sample);
+            force_samples::record_impulse(samples, sample);
         }
     }
     for ((building, id), impulse) in hits {
@@ -303,7 +303,7 @@ pub(super) fn impact_damage(
         .and_then(|report| report.force_sample.take())
         && let Some(samples) = &mut samples
     {
-        samples.record_force(sample);
+        force_samples::record_force(samples, sample);
     }
     stats.contacts += contact_count;
     #[cfg(feature = "acceptance-test")]
