@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    sync::Arc,
+};
 
 use bevy::{asset::AssetEvent, prelude::*, render::storage::ShaderBuffer};
 
@@ -18,30 +21,29 @@ pub(super) struct SurfaceMasks {
     pub(super) buffer: Handle<ShaderBuffer>,
 }
 
-impl GeometryCache {
-    pub(super) fn prepare_surface_masks(
-        &mut self,
-        asset: AssetId<DestructibleAsset>,
-        sources: impl IntoIterator<Item = (usize, Handle<Mesh>, Transform, String)>,
-        patches: &[ContactPatch],
-        meshes: &mut Assets<Mesh>,
-        buffers: &mut Assets<ShaderBuffer>,
-    ) -> Result<&SurfaceMasks, String> {
-        if let std::collections::btree_map::Entry::Vacant(entry) = self.surface_masks.entry(asset) {
-            let mut builder = ContactMaskBuilder::default();
-            let mut prepared = BTreeMap::new();
-            for (index, source, transform, chunk) in sources {
-                let mesh = surface_coordinates(meshes.get(&source).unwrap().clone(), transform);
-                let masked = builder.mask_mesh(mesh, patches, &chunk)?;
-                prepared.insert((index, source.id()), meshes.add(masked));
-            }
-            entry.insert(SurfaceMasks {
-                meshes: prepared,
-                buffer: buffers.add(ShaderBuffer::from(builder.data().to_vec())),
-            });
-        }
-        Ok(&self.surface_masks[&asset])
+pub(super) fn prepare_surface_masks<'cache, 'src>(
+    cache: &'cache mut GeometryCache,
+    asset: AssetId<DestructibleAsset>,
+    sources: impl IntoIterator<Item = (usize, AssetId<Mesh>, Transform, &'src str)>,
+    patches: &[ContactPatch],
+    meshes: &mut Assets<Mesh>,
+    buffers: &mut Assets<ShaderBuffer>,
+) -> Result<&'cache SurfaceMasks, String> {
+    let entry = match cache.surface_masks.entry(asset) {
+        Entry::Occupied(entry) => return Ok(entry.into_mut()),
+        Entry::Vacant(entry) => entry,
+    };
+    let mut builder = ContactMaskBuilder::default();
+    let mut prepared = BTreeMap::new();
+    for (index, source, transform, chunk) in sources {
+        let mesh = surface_coordinates(meshes.get(source).unwrap().clone(), transform);
+        let masked = builder.mask_mesh(mesh, patches, chunk)?;
+        prepared.insert((index, source), meshes.add(masked));
     }
+    Ok(entry.insert(SurfaceMasks {
+        meshes: prepared,
+        buffer: buffers.add(ShaderBuffer::from(builder.data().to_vec())),
+    }))
 }
 
 pub(super) fn release_geometry_cache(

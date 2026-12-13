@@ -21,7 +21,7 @@ use bevy::{
 use bevy::mesh::VertexAttributeValues;
 
 use surface_mesh::release_surface_meshes;
-pub(crate) use surface_mesh::{SurfaceMeshCache, surface_coordinates};
+pub(crate) use surface_mesh::{SurfaceMeshCache, cached_surface_mesh, surface_coordinates};
 
 pub type BuildingMaterial = ExtendedMaterial<StandardMaterial, BuildingSurface>;
 

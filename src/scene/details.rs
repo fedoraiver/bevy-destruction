@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use bevy::{
-    asset::RenderAssetUsages, camera::visibility::NoFrustumCulling, mesh::PrimitiveTopology,
-    prelude::*,
+    asset::RenderAssetUsages, camera::visibility::NoFrustumCulling, ecs::system::SystemParam,
+    mesh::PrimitiveTopology, prelude::*,
 };
 
 use crate::{
@@ -24,16 +24,22 @@ pub(crate) struct RimMaterials {
     by_material: BTreeMap<String, Handle<BuildingMaterial>>,
 }
 
-impl RimMaterials {
-    pub(super) fn get_or_create(
-        &mut self,
-        material_id: &str,
-        materials: &mut Assets<BuildingMaterial>,
-    ) -> Handle<BuildingMaterial> {
-        self.by_material
-            .entry(material_id.into())
-            .or_insert_with(|| materials.add(rim_material(material_id)))
-            .clone()
+#[derive(SystemParam)]
+pub(crate) struct SceneMaterials<'w> {
+    pub(super) assets: ResMut<'w, Assets<BuildingMaterial>>,
+    rims: ResMut<'w, RimMaterials>,
+}
+
+impl SceneMaterials<'_> {
+    pub(super) fn rim(&mut self, material_id: &str) -> Handle<BuildingMaterial> {
+        if let Some(handle) = self.rims.by_material.get(material_id) {
+            return handle.clone();
+        }
+        let handle = self.assets.add(rim_material(material_id));
+        self.rims
+            .by_material
+            .insert(material_id.into(), handle.clone());
+        handle
     }
 }
 
@@ -56,8 +62,7 @@ pub(super) fn warm_rim_pipeline(
     mut commands: Commands,
     settings: Res<DemoSettings>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<BuildingMaterial>>,
-    mut rim_materials: ResMut<RimMaterials>,
+    mut materials: SceneMaterials,
 ) {
     if !settings.detail {
         return;
@@ -81,7 +86,7 @@ pub(super) fn warm_rim_pipeline(
         },
         NoFrustumCulling,
         Mesh3d(meshes.add(mesh)),
-        MeshMaterial3d(rim_materials.get_or_create("concrete", &mut materials)),
+        MeshMaterial3d(materials.rim("concrete")),
         Transform::from_xyz(0.0, 0.0, -1.0).with_scale(Vec3::splat(0.00001)),
         Visibility::Visible,
     ));
@@ -102,6 +107,7 @@ pub(super) fn maintain_rim_warmup(
         }
     }
 }
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn update_details(
     mut commands: Commands,
@@ -113,8 +119,7 @@ pub(super) fn update_details(
     patches: Query<(&PatchInstance, &PatchOfBond)>,
     details: Query<&DamageDetail>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<BuildingMaterial>>,
-    mut rim_materials: ResMut<RimMaterials>,
+    mut materials: SceneMaterials,
     mut detail_cache: ResMut<DetailMeshCache>,
     mut stats: ResMut<DetailStats>,
 ) {
@@ -202,7 +207,7 @@ pub(super) fn update_details(
                     .indices()
                     .map_or(mesh.count_vertices(), |indices| indices.len())
                     / 3;
-                let material = rim_materials.get_or_create(&chunk.material, &mut materials);
+                let material = materials.rim(&chunk.material);
                 let local = Transform::from_matrix(chunk.transform.to_matrix().inverse());
                 mesh_count += 1;
                 commands.spawn((

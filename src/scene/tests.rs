@@ -1,3 +1,4 @@
+use super::geometry_cache::prepare_surface_masks;
 use super::*;
 use crate::{asset::ChunkRecord, fracture_detail::RimEdge};
 use bevy::{ecs::relationship::RelationshipTarget, mesh::VertexAttributeValues};
@@ -78,40 +79,40 @@ fn source_masks_share_asset_buffers_and_keep_exact_source_geometry() {
             .transformed_by(local),
     );
     let original = mesh_triangles(meshes.get(&source).unwrap()).unwrap();
-    let sources = || [(0, source.clone(), record.transform(), record.id.clone())];
-    let prepared = cache
-        .prepare_surface_masks(
-            mask_asset(1),
-            sources(),
-            &patches,
-            &mut meshes,
-            &mut buffers,
-        )
-        .unwrap();
+    let sources = || [(0, source.id(), record.transform(), record.id.as_str())];
+    let prepared = prepare_surface_masks(
+        &mut cache,
+        mask_asset(1),
+        sources(),
+        &patches,
+        &mut meshes,
+        &mut buffers,
+    )
+    .unwrap();
     let first = (
         prepared.meshes[&(0, source.id())].clone(),
         prepared.buffer.clone(),
     );
-    let prepared = cache
-        .prepare_surface_masks(
-            mask_asset(1),
-            sources(),
-            &patches,
-            &mut meshes,
-            &mut buffers,
-        )
-        .unwrap();
+    let prepared = prepare_surface_masks(
+        &mut cache,
+        mask_asset(1),
+        sources(),
+        &patches,
+        &mut meshes,
+        &mut buffers,
+    )
+    .unwrap();
     assert_eq!(first.0, prepared.meshes[&(0, source.id())]);
     assert_eq!(first.1, prepared.buffer);
-    let prepared = cache
-        .prepare_surface_masks(
-            mask_asset(2),
-            sources(),
-            &patches,
-            &mut meshes,
-            &mut buffers,
-        )
-        .unwrap();
+    let prepared = prepare_surface_masks(
+        &mut cache,
+        mask_asset(2),
+        sources(),
+        &patches,
+        &mut meshes,
+        &mut buffers,
+    )
+    .unwrap();
     assert_ne!(first.0, prepared.meshes[&(0, source.id())]);
     assert_ne!(first.1, prepared.buffer);
     assert_eq!((meshes.len(), buffers.len()), (3, 2));
@@ -272,6 +273,46 @@ fn detail_snapshot(world: &World, root: Entity) -> Vec<(String, Vec<String>, Vec
             Some((id.clone(), detail.patch_ids.clone(), positions.clone()))
         })
         .collect()
+}
+
+#[test]
+fn damage_reuses_warmup_material_only_for_matching_rims() {
+    let mut app = detail_app();
+    app.add_systems(Startup, warm_rim_pipeline);
+    let patches = shared_patches();
+    let concrete = spawn_instance(app.world_mut(), patches.clone());
+    let steel = spawn_instance(app.world_mut(), patches);
+    let [concrete_chunk, steel_chunk] = [concrete, steel].map(|building| {
+        remove_chunk(app.world_mut(), building, "b");
+        app.world()
+            .get::<BuildingInstance>(building)
+            .unwrap()
+            .chunks["a"]
+    });
+    app.world_mut()
+        .get_mut::<ChunkInstance>(steel_chunk)
+        .unwrap()
+        .material = "steel".into();
+    app.update();
+
+    let world = app.world_mut();
+    let warmup = world
+        .query_filtered::<&MeshMaterial3d<BuildingMaterial>, With<details::RimPipelineWarmup>>()
+        .single(world)
+        .unwrap()
+        .0
+        .id();
+    let rim = |chunk| {
+        let entity = detail_entity(world, chunk).unwrap();
+        world
+            .get::<MeshMaterial3d<BuildingMaterial>>(entity)
+            .unwrap()
+            .0
+            .id()
+    };
+    assert_eq!(rim(concrete_chunk), warmup);
+    assert_ne!(rim(steel_chunk), warmup);
+    assert_eq!(world.resource::<Assets<BuildingMaterial>>().len(), 2);
 }
 
 #[test]
