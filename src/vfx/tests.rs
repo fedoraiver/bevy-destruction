@@ -90,6 +90,28 @@ fn shared_dust_material_preserves_instance_data_across_reuse_and_removal() {
 }
 
 #[test]
+fn delayed_dust_leaves_the_gpu_buffer_unchanged_until_emission() {
+    let mut app = app();
+    app.world_mut().write_message(burst(42));
+    app.update();
+    let buffer_tick = |world: &World| world.resource_ref::<Assets<ShaderBuffer>>().last_changed();
+    let before = buffer_tick(app.world());
+    for mut particle in app
+        .world_mut()
+        .query::<&mut Particle>()
+        .iter_mut(app.world_mut())
+    {
+        particle.age = -0.025;
+    }
+    app.update();
+    assert_eq!(app.world().resource::<VfxStats>().active, [0; 4]);
+    assert_eq!(buffer_tick(app.world()), before);
+    app.update();
+    assert_ne!(buffer_tick(app.world()), before);
+    assert!(check_dust_instances(app.world_mut()) > 0);
+}
+
+#[test]
 fn sequenced_layers_emit_with_deterministic_outward_surface_motion() {
     let mut a = 67;
     let mut b = 67;

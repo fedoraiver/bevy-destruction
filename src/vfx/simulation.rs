@@ -12,6 +12,12 @@ use super::{DEBRIS_FADE_STEPS, Layer, Particle, VfxAssets, VfxSettings, VfxStats
 
 const MAX_COLLISION_QUERIES: usize = 48;
 
+#[derive(Default)]
+pub(super) struct DebrisSweeps {
+    candidates: Vec<Entity>,
+    cursor: usize,
+}
+
 fn curl(position: Vec3, age: f32) -> Vec3 {
     let p = position * 1.7 + Vec3::new(age * 0.3, age * 0.2, -age * 0.25);
     Vec3::new(
@@ -29,7 +35,7 @@ pub(super) fn animate_particles(
     mut assets: ResMut<VfxAssets>,
     mut dust_buffers: ResMut<Assets<ShaderBuffer>>,
     mut stats: ResMut<VfxStats>,
-    mut collision_cursor: Local<usize>,
+    mut sweeps: Local<DebrisSweeps>,
     spatial: SpatialQuery,
     cameras: Query<&Transform, With<DemoCamera>>,
     chunks: Query<&ChunkInstance, Without<RemovedChunk>>,
@@ -55,17 +61,26 @@ pub(super) fn animate_particles(
     let mut active = [0; 4];
     let mut scheduled = [0; 4];
     let mut collision_queries = 0;
-    let mut collision_candidates = particles
-        .iter()
-        .filter(|(_, p, _, _, _, _)| p.layer == Layer::Debris && !p.settled && p.age + dt >= 0.0)
-        .map(|(entity, _, _, _, _, _)| entity)
-        .collect::<Vec<_>>();
-    collision_candidates.sort_by_key(|entity| entity.to_bits());
-    if !collision_candidates.is_empty() {
-        let start = *collision_cursor % collision_candidates.len();
-        collision_candidates.rotate_left(start);
-        *collision_cursor = start + MAX_COLLISION_QUERIES;
-        collision_candidates.truncate(MAX_COLLISION_QUERIES);
+    sweeps.candidates.clear();
+    let mut has_dust = false;
+    for (entity, particle, ..) in &particles {
+        let age = particle.age + dt;
+        if age < 0.0 {
+            continue;
+        }
+        if particle.layer == Layer::Debris && !particle.settled {
+            sweeps.candidates.push(entity);
+        }
+        has_dust |= particle.dust_slot.is_some() && age < particle.lifetime;
+    }
+    if !sweeps.candidates.is_empty() {
+        sweeps
+            .candidates
+            .sort_unstable_by_key(|entity| entity.to_bits());
+        let start = sweeps.cursor % sweeps.candidates.len();
+        sweeps.candidates.rotate_left(start);
+        sweeps.cursor = start + MAX_COLLISION_QUERIES;
+        sweeps.candidates.truncate(MAX_COLLISION_QUERIES);
     }
     let live_collider = |entity| chunks.get(entity).is_ok_and(|chunk| chunk.alive);
     let static_collider = |entity| {
@@ -75,10 +90,8 @@ pub(super) fn animate_particles(
             .and_then(|collider| bodies.get(collider.body).ok())
             .is_some_and(|body| *body == RigidBody::Static)
     };
-    let has_dust = particles
-        .iter()
-        .any(|(_, particle, _, _, _, _)| particle.dust_slot.is_some());
-    let mut buffer = has_dust.then(|| dust_buffers.get_mut(&assets.dust_instances).unwrap());
+    let mut buffer = (settings.enabled && has_dust)
+        .then(|| dust_buffers.get_mut(&assets.dust_instances).unwrap());
     let mut packed = buffer
         .as_mut()
         .map(|buffer| buffer.cast_slice_mut::<[[f32; 4]; 4]>().unwrap());
@@ -97,7 +110,7 @@ pub(super) fn animate_particles(
             continue;
         }
         active[particle.layer.index()] += 1;
-        *visibility = Visibility::Visible;
+        visibility.set_if_neq(Visibility::Visible);
         let step = if old_age < 0.0 {
             particle.age.min(dt)
         } else {
@@ -118,7 +131,7 @@ pub(super) fn animate_particles(
                 particle.velocity.y -= 9.81 * step;
                 transform.translation += displacement;
                 let swept_displacement = transform.translation - particle.sweep_origin;
-                if collision_candidates.contains(&entity)
+                if sweeps.candidates.contains(&entity)
                     && swept_displacement.length_squared() > 1e-10
                 {
                     collision_queries += 1;
@@ -165,9 +178,11 @@ pub(super) fn animate_particles(
             }
             if let Some(mut solid) = solid {
                 let fade = ((fraction - 0.82) / 0.18).clamp(0.0, 0.999);
-                solid.0 = assets.solids[particle.palette]
-                    [(fade * DEBRIS_FADE_STEPS as f32) as usize]
-                    .clone();
+                let material =
+                    &assets.solids[particle.palette][(fade * DEBRIS_FADE_STEPS as f32) as usize];
+                if solid.0 != *material {
+                    solid.0 = material.clone();
+                }
             }
         } else {
             transform.rotation = billboard_rotation;

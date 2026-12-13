@@ -194,6 +194,22 @@ pub(super) fn spawn_bursts(
     cameras: Query<(&Transform, Option<&Projection>), With<DemoCamera>>,
 ) {
     let started = Instant::now();
+    let fallback_camera = Transform::from_xyz(0.0, 0.0, 8.0);
+    let (camera, projection) = cameras.single().unwrap_or((&fallback_camera, None));
+    let camera_position = camera.translation;
+    let coverage = particles
+        .iter()
+        .filter(|(_, p, _)| p.layer == Layer::Smoke && p.age >= 0.0)
+        .map(|(_, _, t)| screen_footprint(camera, projection, t.translation, t.scale.max_element()))
+        .sum::<f32>();
+    stats.estimated_coverage = coverage;
+    stats.peak_estimated_coverage = stats.peak_estimated_coverage.max(coverage);
+    if bursts.is_empty() {
+        stats.emit_cpu_ms = started.elapsed().as_secs_f32() * 1000.0;
+        stats.max_emit_cpu_ms = stats.max_emit_cpu_ms.max(stats.emit_cpu_ms);
+        return;
+    }
+    // The resident list only participates in budget allocation for new bursts.
     let mut residents = particles
         .iter()
         .map(|(entity, p, _)| Resident {
@@ -208,17 +224,7 @@ pub(super) fn spawn_bursts(
     for resident in &residents {
         counts[resident.layer.index()] += 1;
     }
-    let fallback_camera = Transform::from_xyz(0.0, 0.0, 8.0);
-    let (camera, projection) = cameras.single().unwrap_or((&fallback_camera, None));
-    let camera_position = camera.translation;
-    let coverage = particles
-        .iter()
-        .filter(|(_, p, _)| p.layer == Layer::Smoke && p.age >= 0.0)
-        .map(|(_, _, t)| screen_footprint(camera, projection, t.translation, t.scale.max_element()))
-        .sum::<f32>();
-    stats.estimated_coverage = coverage;
-    stats.peak_estimated_coverage = stats.peak_estimated_coverage.max(coverage);
-    let incoming = bursts.read().collect::<Vec<_>>();
+    let incoming = bursts.read();
     let feedback_share = (LAYER_LIMITS[0] / incoming.len().max(1)).max(1);
     for burst in incoming {
         stats.received += 1;
