@@ -10,6 +10,7 @@
 
 - 在对应主题文档中维护当前行为、参数和影响使用或维护的设计取舍。文档入口见[项目 README](README.md#开发文档)。
 - 代码或配置变更时，同步更新受影响的文档与验证入口。
+- 涉及领域术语、跨模块边界或既有设计决定时，按[领域文档读取约定](docs/domain.md)核对。符合[架构决策记录](docs/adr/README.md)条件的取舍，在仓库保留完整 ADR，并从对应主题文档链接。
 
 ## 3. 使用 Conventional Commits
 
@@ -79,5 +80,7 @@ BREAKING CHANGE: assets must include stable bond identifiers; regenerate existin
 
 ## 4. 开发与验证
 
+- 修改代码、依赖或构建配置前，按[开发记录](docs/issue-tracker.md#开发记录)查找相关 GitHub Issue，包括已关闭的工单。已有适用工单就复用，查无匹配时按跟踪条件决定是否创建。创建或分诊时核对[类型](docs/issue-tracker.md#类型标签)和[分诊标签](docs/triage-labels.md)。
 - 修改 Rust 代码前阅读[开发规范](docs/development.md)、[Bevy ECS 开发规范](docs/bevy_ecs/README.md)首页和[破坏插件说明](docs/plugin.md)。从 ECS 首页按改动选读专题。
 - 按变更影响选择[测试指南](docs/testing.md)中的验证入口。文档变更核对实现、路径、锚点和命令。
+- 有对应 Issue 的任务，在推进中记录关键决定，交付前将实际改动、验证结果、未验证事项和证据写回工单，并在交付时附链接。无法写入时说明原因并保留草稿。
