@@ -86,7 +86,7 @@ pub struct StructuralPatch {
 #[derive(Component)]
 pub struct PatchInstance {
     pub index: usize,
-    geometry: Arc<Vec<ContactPatch>>,
+    pub(super) geometry: Arc<Vec<ContactPatch>>,
 }
 
 impl PatchInstance {

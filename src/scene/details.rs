@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
 
 use bevy::{
     asset::RenderAssetUsages, camera::visibility::NoFrustumCulling, ecs::system::SystemParam,
@@ -6,8 +9,7 @@ use bevy::{
 };
 
 use crate::{
-    asset::DestructibleAsset,
-    fracture_detail::detail_mesh,
+    fracture_detail::{ContactPatch, detail_mesh},
     material::{BuildingMaterial, rim_material, surface_coordinates},
     settings::DemoSettings,
 };
@@ -53,9 +55,38 @@ struct CachedDetailMesh {
     triangles: usize,
 }
 
-#[derive(Resource, Default)]
 pub(super) struct DetailMeshCache {
-    by_patch: BTreeMap<(AssetId<DestructibleAsset>, usize, bool), Option<Arc<CachedDetailMesh>>>,
+    // 同一资产重载前后的面片索引可相同，只有共享同一份几何的实例才能复用网格。
+    geometry: Weak<Vec<ContactPatch>>,
+    by_patch: BTreeMap<(usize, bool), Option<Arc<CachedDetailMesh>>>,
+}
+
+fn cache_for_geometry<'a>(
+    caches: &'a mut Vec<DetailMeshCache>,
+    geometry: &Arc<Vec<ContactPatch>>,
+) -> &'a mut DetailMeshCache {
+    let source = Arc::downgrade(geometry);
+    if let Some(index) = caches
+        .iter()
+        .position(|cache| cache.geometry.ptr_eq(&source))
+    {
+        return &mut caches[index];
+    }
+    caches.push(DetailMeshCache {
+        geometry: source,
+        by_patch: BTreeMap::new(),
+    });
+    caches.last_mut().unwrap()
+}
+
+fn update_cache_stats(caches: &[DetailMeshCache], stats: &mut DetailStats) {
+    let meshes = caches
+        .iter()
+        .flat_map(|cache| cache.by_patch.values().flatten());
+    (stats.cached_meshes, stats.cached_triangles) = meshes
+        .fold((0, 0), |(count, triangles), mesh| {
+            (count + 1, triangles + mesh.triangles)
+        });
 }
 
 pub(super) fn warm_rim_pipeline(
@@ -120,10 +151,16 @@ pub(super) fn update_details(
     details: Query<&DamageDetail>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: SceneMaterials,
-    mut detail_cache: ResMut<DetailMeshCache>,
+    mut caches: Local<Vec<DetailMeshCache>>,
     mut stats: ResMut<DetailStats>,
 ) {
+    // 即使关闭了细节显示或没有新的破坏请求，也要释放失去最后一个来源的网格。
+    let previous = caches.len();
+    caches.retain(|cache| cache.geometry.strong_count() > 0);
     if !settings.detail || dirty.is_empty() {
+        if previous != caches.len() {
+            update_cache_stats(&caches, &mut stats);
+        }
         return;
     }
     for building in &dirty {
@@ -139,6 +176,11 @@ pub(super) fn update_details(
     instance_ids.sort_by_key(|entity| entity.to_bits());
     for instance_id in instance_ids {
         let (_, instance) = instances.get(instance_id).unwrap();
+        let Some(&first) = instance.patches.first() else {
+            continue;
+        };
+        let (first, _) = patches.get(first).unwrap();
+        let detail_cache = cache_for_geometry(&mut caches, &first.geometry);
         let mut exposed = BTreeMap::<String, Vec<&PatchInstance>>::new();
         let alive = |id: &str| chunks.get(instance.chunks[id]).unwrap().0.alive;
         for &entity in &instance.patches {
@@ -163,7 +205,7 @@ pub(super) fn update_details(
                 let patch = runtime_patch.patch();
                 let cached = detail_cache
                     .by_patch
-                    .entry((instance.asset.id(), runtime_patch.index, patch.a == *id))
+                    .entry((runtime_patch.index, patch.a == *id))
                     .or_insert_with(|| {
                         detail_mesh(patch, id).map(|mesh| {
                             let triangles = mesh
@@ -231,17 +273,7 @@ pub(super) fn update_details(
     }
     stats.active_meshes = mesh_count;
     stats.triangles = triangle_count;
-    stats.cached_meshes = detail_cache
-        .by_patch
-        .values()
-        .filter(|mesh| mesh.is_some())
-        .count();
-    stats.cached_triangles = detail_cache
-        .by_patch
-        .values()
-        .flatten()
-        .map(|mesh| mesh.triangles)
-        .sum();
+    update_cache_stats(&caches, &mut stats);
     stats.max_update_ms = stats
         .max_update_ms
         .max(start.elapsed().as_secs_f64() * 1000.0);

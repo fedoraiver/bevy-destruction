@@ -166,7 +166,6 @@ fn detail_app() -> App {
     app.init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<BuildingMaterial>>()
         .init_resource::<RimMaterials>()
-        .init_resource::<DetailMeshCache>()
         .init_resource::<DetailStats>()
         .insert_resource(DemoSettings::default())
         .add_systems(Update, update_details);
@@ -273,6 +272,45 @@ fn detail_snapshot(world: &World, root: Entity) -> Vec<(String, Vec<String>, Vec
             Some((id.clone(), detail.patch_ids.clone(), positions.clone()))
         })
         .collect()
+}
+
+#[test]
+fn rim_cache_tracks_geometry_across_reload_and_releases_it_even_when_disabled() {
+    let mut app = detail_app();
+    let old = spawn_instance(app.world_mut(), shared_patches());
+    remove_chunk(app.world_mut(), old, "b");
+    app.update();
+    let before = detail_snapshot(app.world(), old);
+    assert_eq!(before.len(), 1);
+
+    // 同一资产 ID、相同面片 ID 与索引，只有重载得到的几何发生变化。
+    let mut changed = shared_patches();
+    let patch = &mut Arc::get_mut(&mut changed).unwrap()[0];
+    for point in &mut patch.rims[0].points {
+        point.x += 3.0;
+    }
+    for point in &mut patch.triangles[0] {
+        point.x += 3.0;
+    }
+    let new = spawn_instance(app.world_mut(), changed);
+    remove_chunk(app.world_mut(), new, "b");
+    app.update();
+    let after = detail_snapshot(app.world(), new);
+    assert_eq!(after.len(), 1);
+    assert_eq!(before[0].1, after[0].1);
+    assert_ne!(before[0].2, after[0].2);
+    assert_eq!(detail_snapshot(app.world(), old), before);
+    assert_eq!(app.world().resource::<DetailStats>().cached_meshes, 2);
+
+    app.world_mut().despawn(old);
+    app.update();
+    assert_eq!(app.world().resource::<DetailStats>().cached_meshes, 1);
+    assert_eq!(detail_snapshot(app.world(), new), after);
+    app.world_mut().resource_mut::<DemoSettings>().detail = false;
+    app.world_mut().despawn(new);
+    app.update();
+    let stats = app.world().resource::<DetailStats>();
+    assert_eq!((stats.cached_meshes, stats.cached_triangles), (0, 0));
 }
 
 #[test]
