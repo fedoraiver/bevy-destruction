@@ -15,6 +15,8 @@ use bevy::{
     shader::ShaderRef,
 };
 
+use crate::material::MaterialKind;
+
 pub const DUST_VARIANTS: u32 = 4;
 pub const DUST_FRAMES: u32 = 8;
 
@@ -26,12 +28,12 @@ impl Plugin for DustMaterialPlugin {
     }
 }
 
-#[derive(Component, Clone, Debug, ShaderType)]
-pub struct DustSettings {
-    pub color: Vec4,
-    pub time: Vec4,
-    pub shape: Vec4,
-    pub light: Vec4,
+#[derive(Component, Clone, Copy, Debug, ShaderType)]
+pub(crate) struct DustSettings {
+    color: Vec4,
+    time: Vec4,
+    shape: Vec4,
+    light: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
@@ -44,12 +46,35 @@ pub struct DustMaterial {
 }
 
 impl DustSettings {
-    pub fn update(&mut self, age: f32, lifetime: f32, variant: u32, opacity: f32, roll: f32) {
-        self.time = Vec4::new(age, lifetime, (variant % DUST_VARIANTS) as f32, opacity);
-        self.shape.x = roll;
+    pub(crate) fn new(
+        material: MaterialKind,
+        lifetime: f32,
+        variant: u32,
+        opacity: f32,
+        roll: f32,
+    ) -> Self {
+        let color = match material {
+            MaterialKind::Steel => Color::srgb(0.47, 0.49, 0.51),
+            MaterialKind::Wood => Color::srgb(0.65, 0.47, 0.27),
+            MaterialKind::Brick => Color::srgb(0.66, 0.38, 0.27),
+            MaterialKind::Other => Color::srgb(0.68, 0.64, 0.55),
+        };
+        Self {
+            color: color.to_linear().to_vec4(),
+            time: Vec4::new(0.0, lifetime, (variant % DUST_VARIANTS) as f32, opacity),
+            shape: Vec4::new(roll, 0.12, 0.08, 0.3),
+            light: Vec4::new(-0.48, 0.67, 0.57, 0.55),
+        }
     }
 
-    pub fn packed(&self) -> [[f32; 4]; 4] {
+    pub(crate) fn at_age(&self, age: f32) -> Self {
+        Self {
+            time: self.time.with_x(age),
+            ..*self
+        }
+    }
+
+    pub(crate) fn packed(&self) -> [[f32; 4]; 4] {
         [
             self.color.to_array(),
             self.time.to_array(),
@@ -89,21 +114,6 @@ impl Material for DustMaterial {
 
 pub fn dust_material(atlas: Handle<Image>, instances: Handle<ShaderBuffer>) -> DustMaterial {
     DustMaterial { instances, atlas }
-}
-
-pub fn dust_settings(material_id: &str) -> DustSettings {
-    let color = match material_id {
-        "steel" => Color::srgb(0.47, 0.49, 0.51),
-        "wood" | "timber" => Color::srgb(0.65, 0.47, 0.27),
-        "brick" | "masonry" => Color::srgb(0.66, 0.38, 0.27),
-        _ => Color::srgb(0.68, 0.64, 0.55),
-    };
-    DustSettings {
-        color: color.to_linear().to_vec4(),
-        time: Vec4::new(0.0, 1.0, 0.0, 0.0),
-        shape: Vec4::new(0.0, 0.12, 0.08, 0.3),
-        light: Vec4::new(-0.48, 0.67, 0.57, 0.55),
-    }
 }
 
 #[cfg(test)]

@@ -58,9 +58,9 @@ pub(super) fn animate_particles(
     let mut collision_candidates = particles
         .iter()
         .filter(|(_, p, _, _, _, _)| p.layer == Layer::Debris && !p.settled && p.age + dt >= 0.0)
-        .map(|(entity, _, _, _, _, _)| entity)
+        .map(|(_, particle, _, _, _, _)| particle.emission_order)
         .collect::<Vec<_>>();
-    collision_candidates.sort_by_key(|entity| entity.to_bits());
+    collision_candidates.sort_unstable();
     if !collision_candidates.is_empty() {
         let start = *collision_cursor % collision_candidates.len();
         collision_candidates.rotate_left(start);
@@ -118,7 +118,7 @@ pub(super) fn animate_particles(
                 particle.velocity.y -= 9.81 * step;
                 transform.translation += displacement;
                 let swept_displacement = transform.translation - particle.sweep_origin;
-                if collision_candidates.contains(&entity)
+                if collision_candidates.contains(&particle.emission_order)
                     && swept_displacement.length_squared() > 1e-10
                 {
                     collision_queries += 1;
@@ -186,13 +186,7 @@ pub(super) fn animate_particles(
             };
             transform.scale = Vec3::splat(particle.size * growth);
             if let Some(mut dust) = dust {
-                dust.update(
-                    particle.age,
-                    particle.lifetime,
-                    particle.variant,
-                    particle.opacity,
-                    particle.roll,
-                );
+                *dust = dust.at_age(particle.age);
                 if let Some(packed) = packed.as_mut() {
                     packed[particle.dust_slot.unwrap()] = dust.packed();
                 }

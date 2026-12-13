@@ -8,7 +8,8 @@ use bevy::{
 };
 
 use crate::{
-    dust_material::{DustMaterial, dust_atlas, dust_material, dust_settings},
+    dust_material::{DustMaterial, DustSettings, dust_atlas, dust_material},
+    material::MaterialKind,
     scene::DemoCamera,
 };
 
@@ -19,13 +20,20 @@ pub(super) struct PipelineWarmup {
     frames_remaining: u16,
 }
 
-fn palette_color(index: usize) -> [f32; 3] {
-    [
-        [0.43, 0.40, 0.34],
-        [0.28, 0.31, 0.34],
-        [0.42, 0.26, 0.12],
-        [0.51, 0.25, 0.15],
-    ][index]
+const DEBRIS_COLORS: [[f32; 3]; 4] = [
+    [0.43, 0.40, 0.34],
+    [0.28, 0.31, 0.34],
+    [0.42, 0.26, 0.12],
+    [0.51, 0.25, 0.15],
+];
+
+pub(super) fn debris_palette(material: MaterialKind) -> usize {
+    match material {
+        MaterialKind::Other => 0,
+        MaterialKind::Steel => 1,
+        MaterialKind::Wood => 2,
+        MaterialKind::Brick => 3,
+    }
 }
 
 fn debris_mesh(seed: u64) -> Mesh {
@@ -96,15 +104,17 @@ pub(super) fn setup(
         .spawn_scene(bsn! { Name::new("VfxRoot") Transform::IDENTITY Visibility::Visible })
         .id();
     let atlas = images.add(dust_atlas());
+    let warmup_settings = DustSettings::new(MaterialKind::Other, 1.0, 0, 0.0, 0.0);
     let dust_instances = dust_buffers.add(ShaderBuffer::from(vec![
-        dust_settings("concrete")
-            .packed();
+        warmup_settings.packed();
         DUST_POOL_SIZE + 1
     ]));
     let dust = dust_materials.add(dust_material(atlas, dust_instances.clone()));
-    let solids: Vec<Vec<Handle<StandardMaterial>>> = (0..4)
-        .map(|palette| {
-            let [r, g, b] = palette_color(palette);
+    let solids: Vec<Vec<Handle<StandardMaterial>>> = DEBRIS_COLORS
+        .into_iter()
+        .enumerate()
+        .map(|(palette, [r, g, b])| {
+            let steel = palette == debris_palette(MaterialKind::Steel);
             (0..DEBRIS_FADE_STEPS)
                 .map(|step| {
                     materials.add(StandardMaterial {
@@ -114,8 +124,8 @@ pub(super) fn setup(
                             b,
                             1.0 - step as f32 / DEBRIS_FADE_STEPS as f32,
                         ),
-                        metallic: if palette == 1 { 0.65 } else { 0.0 },
-                        perceptual_roughness: if palette == 1 { 0.72 } else { 0.98 },
+                        metallic: if steel { 0.65 } else { 0.0 },
+                        perceptual_roughness: if steel { 0.72 } else { 0.98 },
                         alpha_mode: if step == 0 {
                             AlphaMode::Opaque
                         } else {
@@ -131,8 +141,6 @@ pub(super) fn setup(
     let debris = (1..=8)
         .map(|seed| meshes.add(debris_mesh(seed * 104729)))
         .collect::<Vec<_>>();
-    let mut warmup_settings = dust_settings("concrete");
-    warmup_settings.update(0.0, 1.0, 0, 0.0, 0.0);
     commands.spawn((
         Name::new("Dust pipeline warmup"),
         PipelineWarmup {

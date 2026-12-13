@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn shared_material_kinds_preserve_aliases_and_fallback() {
+    for (id, kind) in [
+        ("steel", MaterialKind::Steel),
+        ("wood", MaterialKind::Wood),
+        ("timber", MaterialKind::Wood),
+        ("brick", MaterialKind::Brick),
+        ("masonry", MaterialKind::Brick),
+        ("concrete", MaterialKind::Other),
+        ("custom", MaterialKind::Other),
+    ] {
+        assert_eq!(material_kind(id), kind);
+    }
+}
+
+#[test]
 fn material_keeps_gltf_double_sided_and_uses_material_class_for_fracture() {
     let source = GltfMaterial {
         double_sided: true,
