@@ -37,13 +37,13 @@ fn solve(
     )
 }
 
-fn assemble(
-    manifest: &Manifest,
+fn assemble<'a>(
+    manifest: &'a Manifest,
     chunks: &[String],
     active_bonds: &BTreeMap<String, bool>,
     gravity: Vec3,
     applied: &BTreeMap<String, NodeLoad>,
-) -> Result<Model, SolveError> {
+) -> Result<Model<'a>, SolveError> {
     assemble_with_gauge(
         manifest,
         chunks,
@@ -396,9 +396,10 @@ fn dense_reference(model: &Model) -> Vec<f64> {
     for (i, offsets) in model.row_offsets.windows(2).enumerate() {
         for block in &model.blocks[offsets[0]..offsets[1]] {
             let j = block.column;
+            let values = block.row_major();
             for r in 0..6 {
                 for c in 0..6 {
-                    matrix[i * 6 + r][j * 6 + c] += block.values[r][c];
+                    matrix[i * 6 + r][j * 6 + c] += values[r][c];
                 }
             }
         }
@@ -492,6 +493,60 @@ fn closed_network_matches_dense_reference_and_redistributes_after_path_removal()
 }
 
 #[test]
+fn patch_blocks_match_dense_jacobians_with_two_free_endpoints() {
+    use super::math::{Compensated, Jacobian, M6, PatchStiffness, skew3, transpose_mul_vec6};
+
+    let length = 1.75;
+    let endpoints = [([-0.31, 0.0, 0.23], -1.0), ([0.87, 0.05, -0.18], 1.0)];
+    let compact = endpoints.map(|(offset, sign)| Jacobian::new(offset, sign, length));
+    let dense = endpoints.map(|(offset, sign)| {
+        let mut matrix = [[0.0; 6]; 6];
+        let skew = skew3(offset);
+        for i in 0..3 {
+            matrix[i][i] = sign;
+            matrix[i + 3][i + 3] = sign / length;
+            for j in 0..3 {
+                matrix[i][j + 3] = -sign * skew[i][j] / length;
+            }
+        }
+        matrix
+    });
+    let stiffness = PatchStiffness {
+        translation: [[4.5, 1.0, -0.2], [1.0, 3.2, 0.6], [-0.2, 0.6, 2.0]],
+        rotation: [[1.7, -0.5, 0.3], [-0.5, 2.0, 0.1], [0.3, 0.1, 1.1]],
+    };
+    let mut full: M6 = [[0.0; 6]; 6];
+    for axis in 0..3 {
+        full[axis][..3].copy_from_slice(&stiffness.translation[axis]);
+        full[axis + 3][3..].copy_from_slice(&stiffness.rotation[axis]);
+    }
+    let mut rows = [BTreeMap::new(), BTreeMap::new()];
+    stiffness.assemble([(Some(0), &compact[0]), (Some(1), &compact[1])], &mut rows);
+    let input = [0.2, -0.6, 0.1, 0.9, 0.15, -0.8];
+    assert_eq!(stiffness.traction(input), mul6(full, input));
+    for i in 0..2 {
+        let mut sum = [Compensated::default(); 6];
+        compact[i].accumulate(&mut sum, &input, None);
+        for (actual, expected) in sum.into_iter().zip(mul6(dense[i], input)) {
+            close(actual.value(), expected, 1e-14);
+        }
+        assert_eq!(
+            compact[i].transpose_mul(input),
+            transpose_mul_vec6(dense[i], input)
+        );
+        for j in 0..2 {
+            for column in 0..6 {
+                let right = std::array::from_fn(|row| dense[j][row][column]);
+                let expected = transpose_mul_vec6(dense[i], mul6(full, right));
+                for (row, value) in expected.into_iter().enumerate() {
+                    assert_eq!(rows[i][&j][row][column], value);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn assembly_is_objective_and_independent_of_input_order() {
     let mut manifest = grid();
     let model = assemble(
@@ -516,14 +571,13 @@ fn assembly_is_objective_and_independent_of_input_order() {
                 rotation[2] * model.length_scale,
             ]
         };
-        let deformation = add6(
-            mul6(element.ja, q(element.a)),
-            mul6(element.jb, q(element.b)),
-        );
+        let mut deformation = [math::Compensated::default(); 6];
+        element.ja.accumulate(&mut deformation, &q(element.a), None);
+        element.jb.accumulate(&mut deformation, &q(element.b), None);
         assert!(
             deformation
                 .into_iter()
-                .all(|component| component.abs() < 1e-14)
+                .all(|component| component.value().abs() < 1e-14)
         );
     }
     let load = load(&manifest, 8, [13.0, -27.0, 8.0], [2.0, -3.0, 4.0]);
@@ -660,10 +714,10 @@ fn assert_recovered_equilibrium(model: &Model, solution: &StressSolution) {
     let mut internal = vec![NodeLoad::default(); model.nodes.len()];
     let mut seen = BTreeSet::new();
     for element in &model.elements {
-        if !seen.insert(&element.id) {
+        if !seen.insert(element.id) {
             continue;
         }
-        let stress = &solution.bonds[&element.id];
+        let stress = &solution.bonds[element.id];
         assert!(stress.utilization.is_finite());
         for (index, sign) in [(element.a, -1.0), (element.b, 1.0)] {
             let force = scale3(stress.force, sign);
@@ -794,7 +848,7 @@ fn narrow_wall_jamb_transfers_the_upper_building_weight_and_moment() {
                 cross3(sub3(node.center, bridge.center), node.load.force),
             );
         }
-        let stress = &solution.bonds[&bridge.id];
+        let stress = &solution.bonds[bridge.id];
         assert!(norm3(sub3(stress.force, force)) <= 1e-7 * norm3(force));
         assert!(norm3(sub3(stress.moment, moment)) <= 1e-7 * norm3(moment));
         assert!(stress.compression >= norm3(force) / bridge.area * (1.0 - 1e-6));
@@ -1123,8 +1177,4 @@ fn folded_interface_matches_independent_surface_integral_and_parent_equilibrium(
         close(bond.force[axis], expected.force[axis], 1e-8);
         close(actual_moment, expected.moment[axis], 1e-8);
     }
-}
-
-fn add6(a: V6, b: V6) -> V6 {
-    std::array::from_fn(|i| a[i] + b[i])
 }

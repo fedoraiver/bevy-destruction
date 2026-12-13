@@ -5,9 +5,9 @@ use crate::asset::{Manifest, PhysicalMaterial};
 use super::{
     BondStress, NodeLoad, SolveError, StressSolution, invalid,
     math::{
-        Compensated, M3, M6, V3, V6, add_m6, add3, addm3, cross3, dot3, dot6, identity3, jacobian,
-        mul3, mul6, mulm3, mulm6, norm3, outer3, scale_m3, scale3, skew3, sub3, subm3,
-        transpose_mul_vec6, transpose_mul6, transpose3,
+        Compensated, Jacobian, M6, PatchStiffness, V3, V6, add3, addm3, cross3, dot3, dot6,
+        identity3, mul3, mulm3, norm3, outer3, scale_m3, scale3, skew3, sub3, subm3,
+        transpose_mul_vec6, transpose3,
     },
     node_center,
     solver::Displacements,
@@ -21,30 +21,30 @@ pub(super) struct Node {
     free: Option<usize>,
 }
 
-pub(super) struct Element {
-    pub(super) id: String,
+pub(super) struct Element<'a> {
+    pub(super) id: &'a str,
     pub(super) a: usize,
     pub(super) b: usize,
     pub(super) center: V3,
     pub(super) bond_center: V3,
-    vertices: Vec<V3>,
+    vertices: &'a [[f32; 3]],
     normal: V3,
     pub(super) area: f64,
-    q: M3,
+    polar: f64,
     tangent: V3,
     bitangent: V3,
     inverse_q: [[f64; 2]; 2],
-    stiffness: M6,
-    pub(super) ja: M6,
-    pub(super) jb: M6,
+    stiffness: PatchStiffness,
+    pub(super) ja: Jacobian,
+    pub(super) jb: Jacobian,
     tension_strength: f64,
     compression_strength: f64,
     shear_strength: f64,
 }
 
-pub(super) struct Model {
+pub(super) struct Model<'a> {
     pub(super) nodes: Vec<Node>,
-    pub(super) elements: Vec<Element>,
+    pub(super) elements: Vec<Element<'a>>,
     pub(super) row_offsets: Vec<usize>,
     pub(super) blocks: Vec<StiffnessBlock>,
     pub(super) diagonal_blocks: Vec<Option<usize>>,
@@ -54,16 +54,28 @@ pub(super) struct Model {
 
 pub(super) struct StiffnessBlock {
     pub(super) column: usize,
-    pub(super) values: M6,
+    // PCG repeatedly scales whole columns by one input value. Contiguous columns
+    // let the compiler compute independent output axes together.
+    columns: M6,
 }
 
-pub(super) fn assemble_with_gauge(
-    manifest: &Manifest,
+fn transpose6(values: &M6) -> M6 {
+    std::array::from_fn(|i| std::array::from_fn(|j| values[j][i]))
+}
+
+impl StiffnessBlock {
+    pub(super) fn row_major(&self) -> M6 {
+        transpose6(&self.columns)
+    }
+}
+
+pub(super) fn assemble_with_gauge<'a>(
+    manifest: &'a Manifest,
     chunks: &[String],
     active_bonds: &BTreeMap<String, bool>,
     loads: &BTreeMap<String, NodeLoad>,
     gauge: Option<&str>,
-) -> Result<Model, SolveError> {
+) -> Result<Model<'a>, SolveError> {
     let records = manifest
         .chunks
         .iter()
@@ -176,7 +188,8 @@ pub(super) fn assemble_with_gauge(
     } else {
         lengths.iter().sum::<f64>() / lengths.len() as f64
     };
-    let mut elements = Vec::new();
+    let mut elements = Vec::with_capacity(bonds.iter().map(|(bond, ..)| bond.patches.len()).sum());
+    let mut rows = vec![BTreeMap::new(); free_count];
     for ((bond, a, b), length) in bonds.into_iter().zip(lengths) {
         let material_a = &manifest.materials[&records[bond.a.as_str()].material];
         let material_b = &manifest.materials[&records[bond.b.as_str()].material];
@@ -203,7 +216,6 @@ pub(super) fn assemble_with_gauge(
             {
                 return invalid(&format!("Invalid v2 interface polygon for {}", bond.id));
             }
-            let vertices = patch.vertices.iter().map(|p| p.map(f64::from)).collect();
             let normal_length = norm3(normal.map(f64::from));
             if !normal_length.is_finite()
                 || (normal_length - 1.0).abs() > 1e-3
@@ -255,30 +267,30 @@ pub(super) fn assemble_with_gauge(
                 scale_m3(bending, young / length),
                 scale_m3(normal_outer, shear * trace / length),
             );
-            let mut stiffness = [[0.0; 6]; 6];
-            for row in 0..3 {
-                for column in 0..3 {
-                    stiffness[row][column] = translation[row][column];
-                    stiffness[row + 3][column + 3] = rotation[row][column];
-                }
-            }
+            let stiffness = PatchStiffness {
+                translation,
+                rotation,
+            };
             let center = center.map(f64::from);
+            let ja = Jacobian::new(sub3(center, nodes[a].center), -1.0, length_scale);
+            let jb = Jacobian::new(sub3(center, nodes[b].center), 1.0, length_scale);
+            stiffness.assemble([(nodes[a].free, &ja), (nodes[b].free, &jb)], &mut rows);
             elements.push(Element {
-                id: bond.id.clone(),
+                id: &bond.id,
                 a,
                 b,
                 center,
                 bond_center: bond.center.map(f64::from),
-                vertices,
+                vertices: &patch.vertices,
                 normal,
                 area,
-                q,
+                polar: trace,
                 tangent,
                 bitangent,
                 inverse_q,
                 stiffness,
-                ja: jacobian(sub3(center, nodes[a].center), -1.0, length_scale),
-                jb: jacobian(sub3(center, nodes[b].center), 1.0, length_scale),
+                ja,
+                jb,
                 tension_strength: f64::from(
                     material_a.tension_strength.min(material_b.tension_strength),
                 ),
@@ -289,17 +301,6 @@ pub(super) fn assemble_with_gauge(
                 ),
                 shear_strength: f64::from(material_a.shear_strength.min(material_b.shear_strength)),
             });
-        }
-    }
-    let mut rows = vec![BTreeMap::new(); free_count];
-    for element in &elements {
-        for (i, ji) in [(element.a, element.ja), (element.b, element.jb)] {
-            for (j, jj) in [(element.a, element.ja), (element.b, element.jb)] {
-                if let (Some(i), Some(j)) = (nodes[i].free, nodes[j].free) {
-                    let block = rows[i].entry(j).or_insert([[0.0; 6]; 6]);
-                    add_m6(block, transpose_mul6(ji, mulm6(element.stiffness, jj)));
-                }
-            }
         }
     }
     let mut load = vec![0.0; free_count * 6];
@@ -321,7 +322,10 @@ pub(super) fn assemble_with_gauge(
             if index == column {
                 diagonal = Some(blocks.len());
             }
-            blocks.push(StiffnessBlock { column, values });
+            blocks.push(StiffnessBlock {
+                column,
+                columns: transpose6(&values),
+            });
         }
         diagonal_blocks.push(diagonal);
         row_offsets.push(blocks.len());
@@ -337,19 +341,23 @@ pub(super) fn assemble_with_gauge(
     })
 }
 
-impl Model {
+impl Model<'_> {
     pub(super) fn multiply(&self, x: &[f64], result: &mut [f64]) {
-        for (i, offsets) in self.row_offsets.windows(2).enumerate() {
+        let x = x.as_chunks::<6>().0;
+        for (row, offsets) in result
+            .as_chunks_mut::<6>()
+            .0
+            .iter_mut()
+            .zip(self.row_offsets.windows(2))
+        {
             let mut sum = [0.0; 6];
             for block in &self.blocks[offsets[0]..offsets[1]] {
-                let column: &V6 = x[block.column * 6..block.column * 6 + 6]
-                    .try_into()
-                    .unwrap();
-                for (value, row) in sum.iter_mut().zip(&block.values) {
-                    *value += dot6(row, column);
+                let product = transpose_mul_vec6(block.columns, x[block.column]);
+                for axis in 0..6 {
+                    sum[axis] += product[axis];
                 }
             }
-            result[i * 6..i * 6 + 6].copy_from_slice(&sum);
+            *row = sum;
         }
     }
 
@@ -369,12 +377,15 @@ impl Model {
             })
             .collect::<Vec<V6>>();
         let mut internal = vec![[0.0; 6]; self.nodes.len()];
-        let mut bonds = BTreeMap::new();
+        let mut bonds = BTreeMap::<String, BondStress>::new();
         for element in &self.elements {
             let deformation = precise_deformation(self, element, &x.high, x.low.as_deref());
-            let traction = mul6(element.stiffness, deformation);
-            for (node, jacobian) in [(element.a, element.ja), (element.b, element.jb)] {
-                let gradient = transpose_mul_vec6(jacobian, traction);
+            let traction = element.stiffness.traction(deformation);
+            for (node, jacobian) in [(element.a, &element.ja), (element.b, &element.jb)] {
+                if !self.nodes[node].fixed {
+                    continue;
+                }
+                let gradient = jacobian.transpose_mul(traction);
                 for axis in 0..6 {
                     internal[node][axis] += gradient[axis];
                 }
@@ -384,19 +395,18 @@ impl Model {
                 stress.moment,
                 cross3(sub3(element.center, element.bond_center), stress.force),
             );
-            bonds
-                .entry(element.id.clone())
-                .and_modify(|total: &mut BondStress| {
-                    total.force = add3(total.force, stress.force);
-                    total.moment = add3(total.moment, stress.moment);
-                    total.tension = total.tension.max(stress.tension);
-                    total.compression = total.compression.max(stress.compression);
-                    total.shear = total.shear.max(stress.shear);
-                    total.utilization = total.utilization.max(stress.utilization);
-                    total.strain_energy += stress.strain_energy;
-                    total.section_exact &= stress.section_exact;
-                })
-                .or_insert(stress);
+            if let Some(total) = bonds.get_mut(element.id) {
+                total.force = add3(total.force, stress.force);
+                total.moment = add3(total.moment, stress.moment);
+                total.tension = total.tension.max(stress.tension);
+                total.compression = total.compression.max(stress.compression);
+                total.shear = total.shear.max(stress.shear);
+                total.utilization = total.utilization.max(stress.utilization);
+                total.strain_energy += stress.strain_energy;
+                total.section_exact &= stress.section_exact;
+            } else {
+                bonds.insert(element.id.to_owned(), stress);
+            }
         }
         let reactions = self
             .nodes
@@ -438,7 +448,7 @@ impl Model {
     }
 }
 
-impl Element {
+impl Element<'_> {
     fn stress(&self, traction: V6, strain_energy: f64) -> BondStress {
         let force = [traction[0], traction[1], traction[2]];
         let moment = [traction[3], traction[4], traction[5]];
@@ -456,9 +466,7 @@ impl Element {
             scale3(self.tangent, gradient2[0]),
             scale3(self.bitangent, gradient2[1]),
         );
-        let polar = dot3(self.tangent, mul3(self.q, self.tangent))
-            + dot3(self.bitangent, mul3(self.q, self.bitangent));
-        let twist = dot3(moment, self.normal) / polar;
+        let twist = dot3(moment, self.normal) / self.polar;
         let direct_shear = scale3(
             sub3(force, scale3(self.normal, dot3(force, self.normal))),
             1.0 / self.area,
@@ -466,8 +474,8 @@ impl Element {
         let mut tension = 0.0_f64;
         let mut compression = 0.0_f64;
         let mut shear = 0.0_f64;
-        for &point in &self.vertices {
-            let r = sub3(point, self.center);
+        for &point in self.vertices {
+            let r = sub3(point.map(f64::from), self.center);
             let normal_stress = axial + dot3(gradient, r);
             tension = tension.max(normal_stress);
             compression = compression.max(-normal_stress);
@@ -492,34 +500,27 @@ impl Element {
 }
 
 fn precise_deformation(model: &Model, element: &Element, high: &[f64], low: Option<&[f64]>) -> V6 {
-    std::array::from_fn(|row| {
-        let mut sum = Compensated::default();
-        for (node, jacobian) in [(element.a, &element.ja), (element.b, &element.jb)] {
-            if let Some(index) = model.nodes[node].free {
-                for (column, &coefficient) in jacobian[row].iter().enumerate() {
-                    if coefficient == 0.0 {
-                        continue;
-                    }
-                    let offset = index * 6 + column;
-                    sum.product(coefficient, high[offset]);
-                    if let Some(low) = low {
-                        sum.product(coefficient, low[offset]);
-                    }
-                }
-            }
+    let mut sum = [Compensated::default(); 6];
+    for (node, jacobian) in [(element.a, &element.ja), (element.b, &element.jb)] {
+        if let Some(index) = model.nodes[node].free {
+            jacobian.accumulate(
+                &mut sum,
+                &high.as_chunks::<6>().0[index],
+                low.map(|values| &values.as_chunks::<6>().0[index]),
+            );
         }
-        sum.value()
-    })
+    }
+    sum.map(Compensated::value)
 }
 
 pub(super) fn physical_residual(model: &Model, x: &Displacements, residual: &mut [f64]) {
     let mut internal = vec![Compensated::default(); residual.len()];
     for element in &model.elements {
         let deformation = precise_deformation(model, element, &x.high, x.low.as_deref());
-        let traction = mul6(element.stiffness, deformation);
-        for (node, jacobian) in [(element.a, element.ja), (element.b, element.jb)] {
+        let traction = element.stiffness.traction(deformation);
+        for (node, jacobian) in [(element.a, &element.ja), (element.b, &element.jb)] {
             if let Some(index) = model.nodes[node].free {
-                let force = transpose_mul_vec6(jacobian, traction);
+                let force = jacobian.transpose_mul(traction);
                 for axis in 0..6 {
                     internal[index * 6 + axis].add(force[axis]);
                 }
