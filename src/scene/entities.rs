@@ -23,6 +23,8 @@ impl BuildingBounds {
 
 #[derive(Component)]
 pub struct BuildingInstance {
+    /// 场景内分配边带预算的稳定顺序。单建筑场景和其重载候选共用 0。
+    pub scene_slot: usize,
     pub asset: Handle<DestructibleAsset>,
     pub chunks: BTreeMap<String, Entity>,
     pub bonds: BTreeMap<String, Entity>,
@@ -34,6 +36,7 @@ pub struct BuildingInstance {
 impl BuildingInstance {
     pub fn pending(asset: Handle<DestructibleAsset>) -> Self {
         Self {
+            scene_slot: 0,
             asset,
             chunks: BTreeMap::new(),
             bonds: BTreeMap::new(),
