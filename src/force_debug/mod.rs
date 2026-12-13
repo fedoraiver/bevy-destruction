@@ -12,7 +12,7 @@ use crate::{
     force_visibility::ChunkKey,
 };
 
-use drawing::draw;
+use drawing::{draw, prune_samples};
 use hud::{setup, update_hud};
 use picking::{Aim, pick_target};
 
@@ -85,6 +85,7 @@ impl Plugin for ForceDebugPlugin {
                     pick_target
                         .after(AssetEventSystems)
                         .after(VisibilitySystems::CheckVisibility),
+                    prune_samples,
                     draw,
                     update_hud,
                 )
