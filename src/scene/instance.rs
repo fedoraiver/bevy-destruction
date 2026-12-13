@@ -7,7 +7,7 @@ use crate::{
     asset::{DestructibleAsset, SurfaceRole, mesh_triangles, resolve_building},
     debug::fracture_edges,
     fracture_detail::{SurfaceGeometry, build_patches},
-    material::{BuildingMaterial, SurfaceMeshCache, building_material},
+    material::{BuildingMaterial, SurfaceMeshCache, building_material, cached_surface_mesh},
     menu::PendingReload,
     physics::NeedsClusterRebuild,
     settings::DemoSettings,
@@ -15,7 +15,9 @@ use crate::{
 
 use super::{
     BuildingBounds, BuildingInstance, ChunkIdentity, ChunkInstance, ChunkPrimitive, DetailStats,
-    chunk_collider, chunk_mass_properties, details::RimMaterials, geometry_cache::GeometryCache,
+    chunk_collider, chunk_mass_properties,
+    details::SceneMaterials,
+    geometry_cache::{GeometryCache, prepare_surface_masks},
     spawn_bonds, spawn_patches,
 };
 
@@ -30,10 +32,9 @@ pub(crate) fn instantiate_pending(
     gltf_meshes: Res<Assets<GltfMesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
     gltf_materials: Res<Assets<GltfMaterial>>,
-    mut materials: ResMut<Assets<BuildingMaterial>>,
+    mut materials: SceneMaterials,
     mut instances: Query<(Entity, &mut BuildingInstance, Option<&PendingReload>)>,
     mut cache: ResMut<GeometryCache>,
-    mut rim_materials: ResMut<RimMaterials>,
     mut stats: ResMut<DetailStats>,
     mut surface_meshes: ResMut<SurfaceMeshCache>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
@@ -74,9 +75,10 @@ pub(crate) fn instantiate_pending(
             )?;
             let mut chunks = Vec::new();
             let mut geometry = BTreeMap::new();
+            let cached_patches = cache.patches.get(&instance.asset.id());
             for chunk in building.chunks {
                 let record = &asset.manifest.chunks[chunk.record_index];
-                if !cache.patches.contains_key(&instance.asset.id()) {
+                if cached_patches.is_none() {
                     let transform = record.transform();
                     let exterior = chunk
                         .primitives
@@ -108,7 +110,7 @@ pub(crate) fn instantiate_pending(
                 )?;
                 chunks.push((chunk, collider, density, mass_properties, edges));
             }
-            let patches = if let Some(patches) = cache.patches.get(&instance.asset.id()) {
+            let patches = if let Some(patches) = cached_patches {
                 patches.clone()
             } else {
                 let start = bevy::platform::time::Instant::now();
@@ -145,13 +147,14 @@ pub(crate) fn instantiate_pending(
                 .map(move |primitive| {
                     (
                         chunk.record_index,
-                        primitive.mesh.clone(),
+                        primitive.mesh.id(),
                         record.transform(),
-                        record.id.clone(),
+                        record.id.as_str(),
                     )
                 })
         });
-        let masks = match cache.prepare_surface_masks(
+        let masks = match prepare_surface_masks(
+            &mut cache,
             instance.asset.id(),
             sources,
             &patches,
@@ -172,7 +175,7 @@ pub(crate) fn instantiate_pending(
         for (chunk, collider, density, mass_properties, edges) in prepared {
             let record = &asset.manifest.chunks[chunk.record_index];
             if settings.detail {
-                rim_materials.get_or_create(&record.material, &mut materials);
+                materials.rim(&record.material);
             }
             let transform = record.transform();
             let triangles: Vec<[Vec3; 3]> = chunk
@@ -191,7 +194,7 @@ pub(crate) fn instantiate_pending(
                 ))
                 .id();
             for (i, primitive) in chunk.primitives.iter().enumerate() {
-                let fracture = primitive.surface_role == crate::asset::SurfaceRole::Fracture;
+                let fracture = primitive.surface_role == SurfaceRole::Fracture;
                 let key = (
                     record.material.clone(),
                     primitive.material.as_ref().map(|m| m.id()),
@@ -209,11 +212,16 @@ pub(crate) fn instantiate_pending(
                             &record.material,
                         );
                         material.extension.contacts = masks.buffer.clone();
-                        materials.add(material)
+                        materials.assets.add(material)
                     })
                     .clone();
                 let mesh = if fracture {
-                    surface_meshes.get_or_create(&primitive.mesh, transform, &mut meshes)
+                    cached_surface_mesh(
+                        &mut surface_meshes,
+                        &mut meshes,
+                        &primitive.mesh,
+                        transform,
+                    )
                 } else {
                     masks.meshes[&(chunk.record_index, primitive.mesh.id())].clone()
                 };
