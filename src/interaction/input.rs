@@ -13,17 +13,14 @@ pub(crate) fn use_tool(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     control: Res<CameraControl>,
-    windows: Query<&Window>,
+    window: Single<&Window>,
     cameras: Query<(Entity, &Camera), With<DemoCamera>>,
     transforms: TransformHelper,
     mut tool: ResMut<Tool>,
     mut damage: MessageWriter<DamageRequest>,
     launches: Option<ResMut<LaunchRequests>>,
 ) {
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    if !control.captured || control.suppress_click || !window.focused {
+    if !control.accepts_input() || !window.focused {
         return;
     }
     if let Some((selected, _)) = Tool::ALL

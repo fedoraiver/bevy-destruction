@@ -50,6 +50,36 @@ fn controller_frame(app: &mut App) {
 }
 
 #[test]
+fn stable_capture_does_not_mark_controls_cursor_or_crosshair_changed() {
+    let (mut app, window, _, crosshair) = controller_app();
+    controller_frame(&mut app);
+    let ticks = |world: &World| {
+        (
+            world.resource_ref::<CameraControl>().last_changed(),
+            world
+                .entity(window)
+                .get_ref::<CursorOptions>()
+                .unwrap()
+                .last_changed(),
+            world
+                .entity(crosshair)
+                .get_ref::<Visibility>()
+                .unwrap()
+                .last_changed(),
+        )
+    };
+    let captured = ticks(app.world());
+    controller_frame(&mut app);
+    assert_eq!(ticks(app.world()), captured);
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+    controller_frame(&mut app);
+    let released = ticks(app.world());
+    assert_ne!(released, captured);
+    controller_frame(&mut app);
+    assert_eq!(ticks(app.world()), released);
+}
+
+#[test]
 fn focus_loss_stops_flight_and_recapture_consumes_the_click_and_motion() {
     let (mut app, window, camera, crosshair) = controller_app();
     controller_frame(&mut app);
