@@ -1,14 +1,12 @@
 use std::{fs, io::ErrorKind};
 
-use bevy::{
-    core_pipeline::prepass::DepthPrepass, prelude::*, settings::SettingsPlugin, time::Virtual,
-};
+use bevy::{core_pipeline::prepass::DepthPrepass, prelude::*, time::Virtual};
 
 use crate::{
     camera::{CameraControl, FreeCamera},
     projectiles::{ResetProjectiles, RigidProjectile},
     scene::{BuildingInstance, DemoCamera},
-    settings::{DemoSettings, SETTINGS_APP_NAME},
+    settings::{DemoSettings, SETTINGS_APP_NAME, load_settings},
     stress_runtime::StressSettings,
     vfx::{Particle, VfxSettings},
 };
@@ -37,13 +35,11 @@ fn read_reload_settings() -> Result<DemoSettings, String> {
     }
 
     let mut reader = App::new();
-    reader
-        .register_type::<DemoSettings>()
-        .add_plugins(SettingsPlugin::new(SETTINGS_APP_NAME));
+    load_settings(&mut reader);
     Ok(reader
         .world_mut()
         .remove_resource::<DemoSettings>()
-        .unwrap_or_default())
+        .expect("load_settings initializes DemoSettings"))
 }
 
 pub(super) fn begin_reload(

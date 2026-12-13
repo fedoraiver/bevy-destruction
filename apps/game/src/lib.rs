@@ -63,52 +63,65 @@ pub use {
     physics::DestructionPhysicsPlugin,
     projectiles::ProjectilePlugin,
     scene::{DemoCamera, DemoScenePlugin},
-    settings::{DemoSettings, SETTINGS_APP_NAME},
+    settings::{DemoSettings, DemoSettingsPlugin, SETTINGS_APP_NAME},
     stress_runtime::{StressRuntimePlugin, StressSettings},
     vfx::{VfxPlugin, VfxSettings},
 };
 
 pub const DEFAULT_VIEWPORT: UVec2 = UVec2::new(1920, 1080);
 
+/// 两个入口共用资产根目录，各自决定窗口和运行器。
+pub fn demo_engine_plugins(window: WindowPlugin) -> bevy::app::PluginGroupBuilder {
+    DefaultPlugins
+        .set(AssetPlugin {
+            file_path: std::path::absolute("assets")
+                .expect("Could not resolve the assets directory")
+                .to_string_lossy()
+                .into_owned(),
+            ..default()
+        })
+        .set(window)
+}
+
+/// 桌面和离屏验收使用相同的模拟时钟与业务插件。
+pub struct DemoPlugin;
+
+impl Plugin for DemoPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<DemoSettings>()
+            .insert_resource(ClearColor(Color::srgb(0.075, 0.09, 0.12)))
+            .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .add_plugins((
+                PhysicsPlugins::default(),
+                DestructibleAssetPlugin,
+                BuildingMaterialPlugin,
+                DustMaterialPlugin,
+                FractureDebugPlugin,
+                ForceDebugPlugin,
+                DemoScenePlugin,
+                DestructionPhysicsPlugin,
+                FreeCameraPlugin,
+                InteractionPlugin,
+                VfxPlugin,
+                StressRuntimePlugin,
+                ProjectilePlugin,
+                PauseMenuPlugin,
+            ));
+    }
+}
+
 /// 按默认设置装配桌面应用，供桌面入口和架构导出器使用。
 pub fn build_app() -> App {
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(AssetPlugin {
-                file_path: std::path::absolute("assets")
-                    .expect("Could not resolve the assets directory")
-                    .to_string_lossy()
-                    .into_owned(),
-                ..default()
-            })
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "Bevy Destruction · Physical fracture".into(),
-                    resolution: (DEFAULT_VIEWPORT.x, DEFAULT_VIEWPORT.y).into(),
-                    ..default()
-                }),
-                ..default()
-            }),
-    )
-    .init_resource::<DemoSettings>()
-    .insert_resource(ClearColor(Color::srgb(0.075, 0.09, 0.12)))
-    .insert_resource(Time::<Fixed>::from_hz(60.0))
-    .add_plugins((
-        PhysicsPlugins::default(),
-        DestructibleAssetPlugin,
-        BuildingMaterialPlugin,
-        DustMaterialPlugin,
-        FractureDebugPlugin,
-        ForceDebugPlugin,
-        DemoScenePlugin,
-        DestructionPhysicsPlugin,
-        FreeCameraPlugin,
-        InteractionPlugin,
-        VfxPlugin,
-        StressRuntimePlugin,
-        ProjectilePlugin,
-        PauseMenuPlugin,
-    ));
+    let window = WindowPlugin {
+        primary_window: Some(Window {
+            title: "Bevy Destruction · Physical fracture".into(),
+            resolution: (DEFAULT_VIEWPORT.x, DEFAULT_VIEWPORT.y).into(),
+            ..default()
+        }),
+        ..default()
+    };
+    app.add_plugins(demo_engine_plugins(window))
+        .add_plugins(DemoPlugin);
     app
 }
