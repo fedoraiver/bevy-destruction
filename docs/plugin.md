@@ -72,4 +72,6 @@ Avian 在接触阶段施加冲量。撞击系统读取接触对的真实法向�
 
 ## 源码入口
 
-游戏库公开各功能插件，桌面与无窗入口各自装配，并共用 `DemoSettings`。[游戏库](../apps/game/src/lib.rs) · [工作区与应用入口](development.md#工作区与应用入口) · [无窗装配与取证](testing.md#无窗装配与取证)
+[游戏库](../apps/game/src/lib.rs)公开各功能插件，由 `DemoPlugin` 为桌面与无窗入口统一注册。窗口和运行器由各入口配置，[DemoSettingsPlugin](../src/settings.rs) 负责读取启动设置。[工作区与应用入口](development.md#工作区与应用入口) · [无窗装配与取证](testing.md#无窗装配与取证)
+
+修改结构图的归属和清理规则时，查阅 [ECS 数据与生命周期](bevy_ecs/data.md)。调整物理阶段、碰撞体换属或接触读取时，查阅 [Avian 使用指南](bevy_plugins/avian3d/README.md)。
