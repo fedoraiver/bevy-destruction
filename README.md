@@ -14,6 +14,8 @@ cargo run --locked
 
 默认打开两层矩形楼。六个内置场景的清单都在 [assets/buildings/](assets/buildings/)。体验完整性能时用 `cargo run --locked --release`，测量帧率和每帧 CPU 用时见[离屏性能](docs/testing.md#离屏性能)。
 
+开发时可用 `cargo bevy-run --locked` 动态链接 Bevy。首次构建需要单独编译优化过的依赖，后续可复用缓存。[动态链接配置与 Windows 链接错误排查](docs/development.md#动态链接开发构建)
+
 ### 桌面设置
 
 在系统偏好目录的 `settings.toml` 中选择场景和功能开关。编辑后按 `Esc`，选择 **Reload** 应用设置并重置场景。[设置路径、字段与示例](docs/demo.md#桌面设置)
