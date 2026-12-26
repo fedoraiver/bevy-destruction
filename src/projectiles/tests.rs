@@ -4,7 +4,7 @@ use crate::{
     interaction::{DamageRequest, Tool, use_tool},
     physics::{Cluster, DestructionPhysicsPlugin, building_clusters},
     scene::spawn_bonds,
-    test_fixtures::{BEAM, LEFT_BOND, RIGHT_BOND, spawn_beam},
+    test_fixtures::{BEAM, LEFT_BOND, LEFT_SUPPORT, RIGHT_BOND, spawn_beam},
 };
 use bevy::{
     ecs::system::{InMut, InRef, RunSystemOnce},
@@ -422,6 +422,60 @@ fn subthreshold_speed_contacts_do_not_break_bonds_or_accumulate_resting_damage()
     assert!((computed_mass(app.world(), projectile) - PROJECTILE_MASS).abs() < 1e-3);
 }
 
+#[test]
+fn fast_contacts_cannot_fracture_a_removed_chunk_or_a_building_without_its_asset() {
+    for (removed_chunk, expected_contacts) in [(true, 0), (false, 1)] {
+        let mut app = app();
+        let building = spawn_beam(app.world_mut(), Vec3::ZERO);
+        app.update();
+        let beam = app
+            .world()
+            .get::<BuildingInstance>(building)
+            .unwrap()
+            .chunks[BEAM];
+        let world = app.world_mut();
+        if removed_chunk {
+            // There may still be a physics contact with this collider before topology is rebuilt.
+            world.get_mut::<ChunkInstance>(beam).unwrap().alive = false;
+        } else {
+            world.get_mut::<BuildingInstance>(building).unwrap().asset = Handle::default();
+        }
+
+        let projectile = launch(&mut app, ProjectileShape::Sphere);
+        let mut saw_fast_contact = false;
+        for _ in 0..30 {
+            app.update();
+            saw_fast_contact = app
+                .world()
+                .resource::<ContactGraph>()
+                .iter_active_touching()
+                .any(|pair| {
+                    ((pair.collider1 == projectile && pair.collider2 == beam)
+                        || (pair.collider1 == beam && pair.collider2 == projectile))
+                        && pair.total_normal_impulse().length_squared() > 0.0
+                        && pair.manifolds.iter().any(|manifold| {
+                            manifold
+                                .points
+                                .iter()
+                                .any(|point| -point.normal_speed >= IMPACT_MIN_SPEED)
+                        })
+                });
+            if saw_fast_contact {
+                break;
+            }
+        }
+        assert!(saw_fast_contact, "the projectile never reached the beam");
+        let stats = app.world().resource::<ImpactStats>();
+        assert_eq!(stats.contacts, expected_contacts);
+        assert_eq!(stats.broken_bonds, 0);
+        assert!(
+            bond_states(app.world(), building)
+                .values()
+                .all(|active| *active)
+        );
+    }
+}
+
 fn spawn_dropped_tower(app: &mut App) -> (Entity, Vec<String>) {
     spawn_dropped_tower_at_height(app, None)
 }
@@ -538,18 +592,18 @@ fn spawn_dropped_tower_at_height(
 #[test]
 fn dropped_upper_tower_fractures_on_ground_contact() {
     let mut app = app();
-    app.insert_resource(Gravity(Vec3::NEG_Y * 9.81));
+    app.insert_resource(Gravity(Vec3::NEG_Y * 9.81))
+        .insert_resource(ForceCapture { enabled: true })
+        .init_resource::<ForceSamples>();
     let (building, upper) = spawn_dropped_tower(&mut app);
     let trace = std::env::var_os("DESTRUCTION_LANDING_TRACE").is_some();
     if trace {
-        app.insert_resource(ForceCapture { enabled: true })
-            .init_resource::<ForceSamples>()
-            .add_systems(
-                PhysicsSchedule,
-                trace_landing_contact_speeds
-                    .after(PhysicsStepSystems::NarrowPhase)
-                    .before(PhysicsStepSystems::Solver),
-            );
+        app.add_systems(
+            PhysicsSchedule,
+            trace_landing_contact_speeds
+                .after(PhysicsStepSystems::NarrowPhase)
+                .before(PhysicsStepSystems::Solver),
+        );
     }
     app.update();
     let first_body = body(app.world(), building, &upper[0]);
@@ -558,6 +612,8 @@ fn dropped_upper_tower_fractures_on_ground_contact() {
         upper.len()
     );
     let mut saw_fast_contact = false;
+    let mut saw_landing_sample = false;
+    let mut saw_structural_sample = false;
     let mut max_impulse = 0.0_f32;
     let mut max_speed = 0.0_f32;
     let mut trace_at = -1.0;
@@ -590,6 +646,24 @@ fn dropped_upper_tower_fractures_on_ground_contact() {
                 saw_fast_contact |= speed > 2.0;
             }
         }
+        let samples = app.world().resource::<ForceSamples>();
+        let sample_time = app.world().resource::<Time<Fixed>>().elapsed_secs_f64();
+        saw_landing_sample |= samples.impulses.iter().any(|sample| {
+            sample.building == building
+                && upper.contains(&sample.chunk)
+                && sample.captured_at == sample_time
+                && sample.impulse.is_finite()
+                && sample.impulse.y > 0.0
+        });
+        saw_structural_sample |= samples.dynamic.iter().any(|sample| {
+            sample.building == building
+                && sample.captured_at == sample_time
+                && sample.chunks.iter().all(|id| upper.contains(id))
+                && sample
+                    .bonds
+                    .values()
+                    .any(|bond| DVec3::from_array(bond.force).length() > 0.0)
+        });
         if tick < 90 {
             let stats = app.world().resource::<ImpactStats>();
             assert_eq!(stats.broken_bonds, 0, "Free fall fractured before contact");
@@ -631,6 +705,14 @@ fn dropped_upper_tower_fractures_on_ground_contact() {
     assert!(
         saw_fast_contact,
         "Drop did not reach an actual fast ground contact"
+    );
+    assert!(
+        saw_landing_sample,
+        "No upward world-space landing impulse was captured"
+    );
+    assert!(
+        saw_structural_sample,
+        "No solved bond forces were captured after landing"
     );
     assert!(
         stats.broken_bonds > 0,
@@ -1133,6 +1215,194 @@ fn split_free_beam_for_queued_hit() -> (App, Entity, Vec<String>, Vec<String>) {
 }
 
 #[test]
+fn removed_chunks_invalidate_queued_loads_before_the_cluster_is_rebuilt() {
+    for (removed_chunk, already_prepared) in [(BEAM, false), (LEFT_SUPPORT, true)] {
+        let (mut app, building, _, current) = split_free_beam_for_queued_hit();
+        let world = app.world_mut();
+        let loads = BTreeMap::from([(
+            BEAM.into(),
+            ImpulseLoad {
+                linear: DVec3::Y * 1e6,
+                angular: DVec3::ZERO,
+            },
+        )]);
+        let instance = world.get::<BuildingInstance>(building).unwrap();
+        let removed = instance.chunks[removed_chunk];
+        let prepared = already_prepared.then(|| {
+            let assets = world.resource::<Assets<DestructibleAsset>>();
+            let manifest = &assets.get(&instance.asset).unwrap().manifest;
+            inertial_loads(
+                manifest,
+                |id| world.get::<ChunkInstance>(instance.chunks[id]),
+                &current,
+                &loads,
+            )
+            .unwrap()
+        });
+        world.get_mut::<ChunkInstance>(removed).unwrap().alive = false;
+
+        let mut state = ImpactState::default();
+        state.shocks.push_back(ClusterImpact {
+            building,
+            chunks: current,
+            loads,
+            prepared,
+        });
+        assert!(evaluate_dynamic_impact(world, &mut state).is_none());
+        assert_eq!(state.invalidated, 1);
+        assert_eq!(state.released, 0);
+        assert!(state.shocks.is_empty() && state.pending.is_empty());
+        assert!(bond_states(world, building)[LEFT_BOND]);
+    }
+}
+
+#[test]
+fn unavailable_buildings_do_not_consume_the_dynamic_solve_budget() {
+    let (mut app, building, _, current) = split_free_beam_for_queued_hit();
+    app.insert_resource(ForceCapture { enabled: true });
+    let world = app.world_mut();
+    let retired = spawn_beam(world, Vec3::X * 5.0);
+    let unloaded = spawn_beam(world, Vec3::X * 10.0);
+    let unloaded_asset = world.get::<BuildingInstance>(unloaded).unwrap().asset.id();
+    assert!(world.despawn(retired));
+    assert!(
+        world
+            .resource_mut::<Assets<DestructibleAsset>>()
+            .remove(unloaded_asset)
+            .is_some()
+    );
+
+    let mut state = ImpactState::default();
+    for building in [retired, unloaded, building] {
+        state.shocks.push_back(ClusterImpact {
+            building,
+            chunks: current.clone(),
+            loads: BTreeMap::from([(
+                BEAM.into(),
+                ImpulseLoad {
+                    linear: DVec3::Y,
+                    angular: DVec3::ZERO,
+                },
+            )]),
+            prepared: None,
+        });
+    }
+    let report = evaluate_dynamic_impact(world, &mut state).unwrap();
+    assert!(report.valid && report.fracture.is_none());
+    let sample = report.force_sample.unwrap();
+    assert_eq!(sample.building, building);
+    assert_eq!(sample.chunks, current);
+    assert!(state.shocks.is_empty() && state.pending.is_empty());
+}
+
+#[test]
+fn failed_dynamic_solve_applies_local_fracture_without_capturing_bond_forces() {
+    let (mut app, building, _, current) = split_free_beam_for_queued_hit();
+    app.insert_resource(ForceCapture { enabled: true })
+        .init_resource::<ForceSamples>();
+    let world = app.world_mut();
+    let asset = world
+        .get::<BuildingInstance>(building)
+        .unwrap()
+        .asset
+        .clone();
+    // Force the elastic solve to fail while leaving the local impact strengths valid.
+    world
+        .resource_mut::<Assets<DestructibleAsset>>()
+        .get_mut(&asset)
+        .unwrap()
+        .manifest
+        .materials
+        .get_mut("concrete")
+        .unwrap()
+        .young_modulus = 0.0;
+    let beam_body = body(world, building, BEAM);
+    let velocity = world.get::<LinearVelocity>(beam_body).unwrap().0;
+    assert!(bond_states(world, building)[LEFT_BOND]);
+    world
+        .resource_mut::<ImpactState>()
+        .shocks
+        .push_back(ClusterImpact {
+            building,
+            chunks: current,
+            loads: BTreeMap::from([(
+                BEAM.into(),
+                ImpulseLoad {
+                    linear: DVec3::Y * 1e6,
+                    angular: DVec3::ZERO,
+                },
+            )]),
+            prepared: None,
+        });
+
+    world.run_system_once(impact_damage).unwrap();
+
+    let stats = world.resource::<ImpactStats>();
+    assert_eq!(stats.structural_solves, 1);
+    assert_eq!(stats.structural_failures, 1);
+    assert_eq!(stats.structural_broken_bonds, 0);
+    assert_eq!(stats.broken_bonds, 1);
+    assert_eq!(stats.pending_structural, 0);
+    assert!(!bond_states(world, building)[LEFT_BOND]);
+    assert!(world.get::<NeedsClusterRebuild>(building).is_some());
+    assert_eq!(world.get::<LinearVelocity>(beam_body).unwrap().0, velocity);
+    assert!(world.resource::<ForceSamples>().dynamic.is_empty());
+}
+
+#[test]
+fn local_fracture_budget_defers_lower_priority_hits_and_discards_stale_entries() {
+    let mut app = app();
+    let buildings = (0..IMPACT_BREAK_LIMIT + 2)
+        .map(|index| spawn_beam(app.world_mut(), Vec3::X * (5.0 * index as f32)))
+        .collect::<Vec<_>>();
+    app.update();
+    let world = app.world_mut();
+    let removed = world.spawn_empty().id();
+    assert!(world.despawn(removed));
+    break_bond(world, buildings[0], RIGHT_BOND);
+    let mut state = world.resource_mut::<ImpactState>();
+    // Highest utilization wins, independent of the queued entity's identifier.
+    for (index, &building) in buildings.iter().enumerate() {
+        state
+            .pending
+            .insert((building, LEFT_BOND.into()), index as f32 + 1.0);
+    }
+    state.pending.insert((removed, LEFT_BOND.into()), 100.0);
+    state
+        .pending
+        .insert((buildings[0], RIGHT_BOND.into()), 100.0);
+
+    world.run_system_once(impact_damage).unwrap();
+
+    assert_eq!(
+        world.resource::<ImpactStats>().broken_bonds,
+        IMPACT_BREAK_LIMIT as u64
+    );
+    let state = world.resource::<ImpactState>();
+    assert_eq!(state.pending.len(), 2);
+    for (index, &building) in buildings.iter().enumerate() {
+        assert_eq!(bond_states(world, building)[LEFT_BOND], index < 2);
+        assert_eq!(
+            state.pending.contains_key(&(building, LEFT_BOND.into())),
+            index < 2
+        );
+    }
+
+    world.run_system_once(impact_damage).unwrap();
+
+    assert_eq!(
+        world.resource::<ImpactStats>().broken_bonds,
+        buildings.len() as u64
+    );
+    assert!(world.resource::<ImpactState>().pending.is_empty());
+    assert!(
+        buildings
+            .iter()
+            .all(|&building| !bond_states(world, building)[LEFT_BOND])
+    );
+}
+
+#[test]
 fn fresh_independent_hit_binds_once_to_its_current_child_without_reapplying_impulse() {
     let (mut app, building, original, current) = split_free_beam_for_queued_hit();
     let loads = BTreeMap::from([(
@@ -1206,6 +1476,61 @@ fn fresh_hit_with_sources_on_both_sides_of_a_split_is_released() {
     assert_eq!(bond_states(app.world(), building), before);
 }
 
+#[test]
+fn a_queued_dynamic_hit_is_released_if_the_source_cluster_has_become_anchored() {
+    let (mut app, building, _, chunks) = split_free_beam_for_queued_hit();
+    let world = app.world_mut();
+    let previous_body = body(world, building, BEAM);
+    assert_eq!(
+        world.get::<RigidBody>(previous_body),
+        Some(&RigidBody::Dynamic)
+    );
+    world
+        .resource_mut::<ImpactState>()
+        .shocks
+        .push_back(ClusterImpact {
+            building,
+            chunks,
+            loads: BTreeMap::from([(
+                BEAM.into(),
+                ImpulseLoad {
+                    linear: DVec3::Y * 1e6,
+                    angular: DVec3::ZERO,
+                },
+            )]),
+            prepared: None,
+        });
+    let asset = world
+        .get::<BuildingInstance>(building)
+        .unwrap()
+        .asset
+        .clone();
+    world
+        .resource_mut::<Assets<DestructibleAsset>>()
+        .get_mut(&asset)
+        .unwrap()
+        .manifest
+        .anchors = crate::test_fixtures::beam_manifest().anchors;
+    world.entity_mut(building).insert(NeedsClusterRebuild);
+    crate::physics::rebuild_clusters_for_test(world);
+
+    let anchored_body = body(world, building, BEAM);
+    assert_eq!(
+        world.get::<RigidBody>(anchored_body),
+        Some(&RigidBody::Static)
+    );
+    assert!(world.get::<Cluster>(anchored_body).unwrap().anchored);
+    let before = bond_states(world, building);
+    world.run_system_once(impact_damage).unwrap();
+
+    let stats = world.resource::<ImpactStats>();
+    assert_eq!(stats.released_structural_events, 1);
+    assert_eq!(stats.structural_solves, 0);
+    assert_eq!(stats.pending_structural, 0);
+    assert_eq!(stats.broken_bonds, 0);
+    assert_eq!(bond_states(world, building), before);
+}
+
 fn offset_impact_fixture() -> (Manifest, BTreeMap<String, ChunkInstance>) {
     let mut manifest = crate::test_fixtures::beam_manifest();
     let mut chunks = BTreeMap::new();
@@ -1237,6 +1562,27 @@ fn offset_impact_fixture() -> (Manifest, BTreeMap<String, ChunkInstance>) {
         );
     }
     (manifest, chunks)
+}
+
+#[test]
+fn inertial_impact_loads_require_baked_and_live_members_with_valid_mass_properties() {
+    let (manifest, mut live) = offset_impact_fixture();
+    let selected = live.keys().cloned().collect::<Vec<_>>();
+    let impulses = BTreeMap::new();
+    assert!(inertial_loads(&manifest, |id| live.get(id), &selected, &impulses).is_some());
+
+    // A queued event can outlive the geometry or runtime state for one of its members.
+    let mut stale_selection = selected.clone();
+    stale_selection.push("unloaded member".into());
+    assert!(inertial_loads(&manifest, |id| live.get(id), &stale_selection, &impulses).is_none());
+    let beam = live.remove(BEAM).unwrap();
+    assert!(inertial_loads(&manifest, |id| live.get(id), &selected, &impulses).is_none());
+    live.insert(BEAM.into(), beam);
+
+    for member in live.values_mut() {
+        member.mass_properties = MassProperties3d::ZERO;
+    }
+    assert!(inertial_loads(&manifest, |id| live.get(id), &selected, &impulses).is_none());
 }
 
 #[test]

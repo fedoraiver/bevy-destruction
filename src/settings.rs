@@ -12,15 +12,15 @@ pub const SETTINGS_APP_NAME: &str = "io.github.fedoraiver.bevy-destruction";
 /// 启动时读取用户设置。架构导出只装配默认场景，不访问用户目录。
 pub struct DemoSettingsPlugin;
 
-pub(crate) fn load_settings(app: &mut App) {
+pub(crate) fn load_settings(app: &mut App, app_name: &str) {
     app.register_type::<DemoSettings>()
-        .add_plugins(SettingsPlugin::new(SETTINGS_APP_NAME))
+        .add_plugins(SettingsPlugin::new(app_name))
         .init_resource::<DemoSettings>();
 }
 
 impl Plugin for DemoSettingsPlugin {
     fn build(&self, app: &mut App) {
-        load_settings(app);
+        load_settings(app, SETTINGS_APP_NAME);
         let world = app.world_mut();
         let settings = world.resource::<DemoSettings>();
         let (stress, vfx) = (settings.stress, settings.vfx);

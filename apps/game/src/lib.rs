@@ -56,6 +56,9 @@ use bevy::{
 #[path = "../../../src/test_fixtures.rs"]
 mod test_fixtures;
 
+#[cfg(test)]
+mod tests;
+
 pub use {
     asset::DestructibleAssetPlugin,
     avian3d::prelude::PhysicsPlugins,

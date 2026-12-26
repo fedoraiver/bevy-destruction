@@ -647,6 +647,172 @@ fn support_loss_invalid_geometry_and_budget_exhaustion_are_explicit_failures() {
 }
 
 #[test]
+fn invalid_interface_data_identifies_the_connection_in_the_solver_error() {
+    type InvalidInterfaceCase = (fn(&mut Manifest), &'static str);
+    let cases: [InvalidInterfaceCase; 4] = [
+        (
+            |manifest| manifest.bonds[0].patches.clear(),
+            "Missing v2 interface patches",
+        ),
+        (
+            |manifest| manifest.bonds[0].patches[0].vertices.truncate(2),
+            "Invalid v2 interface polygon",
+        ),
+        (
+            |manifest| manifest.bonds[0].patches[0].normal = [0.0; 3],
+            "Invalid interface area or normal",
+        ),
+        (
+            |manifest| {
+                manifest.chunks[1].position = manifest.chunks[0].position;
+                manifest.bonds[0].center = manifest.chunks[0].position;
+            },
+            "Degenerate equivalent length",
+        ),
+    ];
+    for (invalidate, expected) in cases {
+        let mut manifest = fixture(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], &[(0, 1)], &[0]);
+        invalidate(&mut manifest);
+        let error = solve(
+            &manifest,
+            &ids(&manifest),
+            &bonds(&manifest),
+            Vec3::NEG_Y,
+            &BTreeMap::new(),
+            &SolverSettings::default(),
+        )
+        .unwrap_err();
+        let SolveError::InvalidModel(message) = error else {
+            panic!("{error}");
+        };
+        assert_eq!(message, format!("{expected} for {}", manifest.bonds[0].id));
+    }
+}
+
+#[test]
+fn invalid_node_selections_and_loads_are_rejected_before_assembly() {
+    let manifest = fixture(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], &[(0, 1)], &[0]);
+    let chunks = ids(&manifest);
+    let active = bonds(&manifest);
+    let settings = SolverSettings::default();
+    let invalid_model = |result: Result<StressSolution, SolveError>| {
+        let SolveError::InvalidModel(message) = result.unwrap_err() else {
+            panic!("expected the solver to reject an invalid model");
+        };
+        message
+    };
+    let result = super::solve(&manifest, &[], &active, &BTreeMap::new(), &settings);
+    assert_eq!(invalid_model(result), "No chunks to solve");
+    let missing = ["missing node".into()];
+    let result = super::solve(&manifest, &missing, &active, &BTreeMap::new(), &settings);
+    assert_eq!(invalid_model(result), "Unknown chunk missing node");
+
+    let non_finite = load(&manifest, 1, [f64::INFINITY, 0.0, 0.0], [0.0; 3]);
+    let result = super::solve(&manifest, &chunks, &active, &non_finite, &settings);
+    assert_eq!(
+        invalid_model(result),
+        format!("Non-finite geometry or load for {}", chunks[1])
+    );
+
+    let result = solve_with_gauge(
+        &manifest,
+        &chunks,
+        &active,
+        &BTreeMap::new(),
+        &settings,
+        "missing gauge",
+    );
+    assert_eq!(
+        invalid_model(result),
+        "Numerical gauge must identify a solved chunk"
+    );
+
+    let unbalanced = load(&manifest, 1, [0.0, 0.0, 0.0], [0.0, 3.0, 0.0]);
+    let result = solve_with_gauge(
+        &manifest,
+        &chunks,
+        &active,
+        &unbalanced,
+        &settings,
+        &chunks[0],
+    );
+    assert_eq!(
+        invalid_model(result),
+        "Numerical gauge loads must balance force and moment"
+    );
+}
+
+#[test]
+fn rejects_invalid_relative_tolerances() {
+    let manifest = fixture(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], &[(0, 1)], &[0]);
+    let chunks = ids(&manifest);
+    let active = bonds(&manifest);
+    for relative_tolerance in [f64::NAN, f64::INFINITY, -0.1, 0.0, 1.0] {
+        let settings = SolverSettings {
+            relative_tolerance,
+            ..Default::default()
+        };
+        let result = solve(
+            &manifest,
+            &chunks,
+            &active,
+            Vec3::NEG_Y,
+            &BTreeMap::new(),
+            &settings,
+        );
+        assert!(
+            matches!(result, Err(SolveError::InvalidModel(message)) if message.contains("tolerance")),
+            "accepted an invalid relative tolerance: {relative_tolerance}"
+        );
+    }
+}
+
+#[test]
+fn exhausted_refinement_budget_only_accepts_a_physically_balanced_candidate() {
+    let manifest = fixture(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], &[(0, 1)], &[0]);
+    let model = assemble(
+        &manifest,
+        &ids(&manifest),
+        &bonds(&manifest),
+        Vec3::NEG_Y,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let budget = SolverSettings {
+        max_iterations: 1,
+        ..Default::default()
+    };
+    let load_norm = dot(&model.load, &model.load).sqrt();
+    let balanced = refine(
+        &model,
+        &budget,
+        dense_reference(&model),
+        budget.max_iterations,
+        load_norm,
+    );
+    let (_, consumed, residual) = balanced.unwrap();
+    assert_eq!(consumed, budget.max_iterations);
+    assert!(residual <= budget.relative_tolerance);
+
+    let unbalanced = refine(
+        &model,
+        &budget,
+        vec![0.0; model.load.len()],
+        budget.max_iterations,
+        load_norm,
+    );
+    let Err(SolveError::NonConvergence {
+        iterations,
+        relative_residual,
+    }) = unbalanced
+    else {
+        panic!("unbalanced candidate should exhaust the refinement budget");
+    };
+    assert_eq!(iterations, budget.max_iterations);
+    close(relative_residual, 1.0, 1e-12);
+}
+
+#[test]
 fn damaged_rectangle_with_one_remaining_support_interface_converges() {
     let manifest: Manifest =
         serde_json::from_str(include_str!("fixtures/damaged-support.destruction.json")).unwrap();

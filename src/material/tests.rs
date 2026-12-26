@@ -241,10 +241,12 @@ fn rim_rest_coordinates_survive_local_conversion_and_independent_rigid_motion() 
 #[test]
 fn unloaded_source_releases_cached_copies_without_removing_live_meshes() {
     let mut app = App::new();
-    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-        .init_asset::<Mesh>()
-        .init_resource::<SurfaceMeshCache>()
-        .add_systems(Update, release_surface_meshes);
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        BuildingMaterialPlugin,
+    ))
+    .init_asset::<Mesh>();
     app.finish();
     app.cleanup();
     let source = app
@@ -265,7 +267,14 @@ fn unloaded_source_releases_cached_copies_without_removing_live_meshes() {
                 );
                 (live, cached.id())
             });
-    let entity = app.world_mut().spawn(Mesh3d(live.clone())).id();
+    let material = app
+        .world_mut()
+        .resource_mut::<Assets<BuildingMaterial>>()
+        .add(building_material(None, false, "concrete"));
+    let entity = app
+        .world_mut()
+        .spawn((Mesh3d(live.clone()), MeshMaterial3d(material)))
+        .id();
     assert_eq!(app.world().resource::<SurfaceMeshCache>().meshes.len(), 2);
     app.world_mut()
         .resource_mut::<Assets<Mesh>>()
@@ -281,10 +290,47 @@ fn unloaded_source_releases_cached_copies_without_removing_live_meshes() {
             .get(cached_id)
             .is_none()
     );
+    let world = app.world();
+    let material = &world
+        .get::<MeshMaterial3d<BuildingMaterial>>(entity)
+        .unwrap()
+        .0;
+    let materials = world.resource::<Assets<BuildingMaterial>>();
+    let contacts = &materials.get(material).unwrap().extension.contacts;
+    let buffers = world.resource::<Assets<ShaderBuffer>>();
+    assert_eq!(
+        buffers
+            .get(contacts)
+            .unwrap()
+            .cast_slice::<[f32; 4]>()
+            .unwrap(),
+        &[[0.0; 4]]
+    );
     drop(live);
     app.world_mut().despawn(entity);
     for _ in 0..4 {
         app.update();
     }
     assert!(app.world().resource::<Assets<Mesh>>().is_empty());
+}
+
+#[test]
+fn forward_and_deferred_materials_use_the_building_surface_shader() {
+    for shader in [
+        BuildingMaterial::fragment_shader(),
+        BuildingMaterial::deferred_fragment_shader(),
+    ] {
+        let ShaderRef::Path(path) = shader else {
+            panic!("Building material must load its surface shader");
+        };
+        assert_eq!(
+            path.path(),
+            std::path::Path::new("shaders/building_surface.wesl")
+        );
+        assert!(
+            crate::test_fixtures::asset_root()
+                .join(path.path())
+                .is_file()
+        );
+    }
 }

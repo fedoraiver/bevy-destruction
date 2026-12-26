@@ -202,6 +202,43 @@ fn adjacent(thickness: f32) -> BTreeMap<String, SurfaceGeometry> {
 }
 
 #[test]
+fn subvisual_bonds_do_not_generate_display_patches() {
+    let area = MIN_VISUAL_CONTACT_AREA * 0.5;
+    let manifest = manifest(area);
+    assert_eq!(manifest.bonds.len(), 1);
+    assert!(
+        build_patches(&manifest, &adjacent(area))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn incomplete_baked_contacts_report_the_bond_and_missing_data() {
+    let mut manifest = manifest(1.0);
+    for missing in ["a", "b"] {
+        let mut geometry = adjacent(1.0);
+        geometry.remove(missing);
+        assert_eq!(
+            build_patches(&manifest, &geometry).unwrap_err(),
+            format!("Contact bond is missing chunk {missing}")
+        );
+    }
+
+    let geometry = adjacent(1.0);
+    manifest.bonds[0].patches[0].vertices.truncate(2);
+    assert_eq!(
+        build_patches(&manifest, &geometry).unwrap_err(),
+        "Contact bond has an empty interface polygon"
+    );
+    manifest.bonds[0].patches.clear();
+    assert_eq!(
+        build_patches(&manifest, &geometry).unwrap_err(),
+        "Contact bond is missing interface polygons"
+    );
+}
+
+#[test]
 fn baked_contact_keeps_the_real_rim_and_exposure_sides() {
     let patches = build_patches(&manifest(1.0), &adjacent(1.0)).unwrap();
     assert_eq!(patches.len(), 1);

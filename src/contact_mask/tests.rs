@@ -89,6 +89,50 @@ fn contains(data: &[Vec4], header: u32, point: Vec3) -> bool {
 }
 
 #[test]
+fn invalid_mask_sources_leave_the_contact_field_unchanged() {
+    let source = surface_coordinates(source_quad(), Transform::IDENTITY);
+    let mut without_rest_z = source.clone();
+    without_rest_z.remove_attribute(Mesh::ATTRIBUTE_UV_1);
+    let cases = [
+        (
+            Mesh::new(PrimitiveTopology::LineList, RenderAssetUsages::default()),
+            "Contact mask requires triangle-list source geometry",
+        ),
+        (
+            source_quad(),
+            "Contact mask requires float32 rest XY coordinates",
+        ),
+        (
+            without_rest_z,
+            "Contact mask requires float32 rest Z coordinates",
+        ),
+        (
+            source
+                .clone()
+                .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0])),
+            "Contact mask rest coordinates do not form complete triangles",
+        ),
+        (
+            source
+                .clone()
+                .with_inserted_indices(Indices::U32(vec![0, 1, 4])),
+            "Contact mask source index is out of bounds",
+        ),
+    ];
+    let patches = [partial()];
+    let mut builder = ContactMaskBuilder::default();
+    for (mesh, diagnostic) in cases {
+        assert_eq!(
+            builder.mask_mesh(mesh, &patches, "a").err().as_deref(),
+            Some(diagnostic)
+        );
+        assert_eq!(builder.data(), [Vec4::ZERO]);
+    }
+    let repaired = builder.mask_mesh(source, &patches, "a").unwrap();
+    assert!(headers(&repaired).into_iter().all(|header| header > 0));
+}
+
+#[test]
 fn partial_contact_preserves_source_attributes_and_deduplicates_gpu_lists() {
     let source = surface_coordinates(source_quad(), Transform::IDENTITY);
     let mut builder = ContactMaskBuilder::default();

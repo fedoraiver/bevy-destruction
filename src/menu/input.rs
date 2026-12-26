@@ -1,6 +1,6 @@
 use bevy::{prelude::*, time::Virtual};
 
-use crate::{camera::CameraControl, scene::DemoRoot};
+use crate::{camera::CameraControl, scene::DemoRoot, settings::SETTINGS_APP_NAME};
 
 use super::{MenuAction, PauseMenu, reload::begin_reload};
 
@@ -54,7 +54,9 @@ pub(super) fn read_menu_input(
     }
     match action {
         Some(MenuAction::Resume) => resume(&mut menu, &mut time, &mut control, &mut mouse),
-        Some(MenuAction::Reload) => begin_reload(&mut commands, &server, *root, &mut menu),
+        Some(MenuAction::Reload) => {
+            begin_reload(&mut commands, &server, *root, &mut menu, SETTINGS_APP_NAME)
+        }
         None | Some(MenuAction::Quit) => {}
     }
 }

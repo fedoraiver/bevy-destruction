@@ -166,6 +166,30 @@ fn sequenced_layers_emit_with_deterministic_outward_surface_motion() {
 }
 
 #[test]
+fn degenerate_emission_surfaces_use_the_impact_position_and_normal() {
+    let mut event = burst(7);
+    event.point = Vec3::new(4.0, 1.0, -3.0);
+    event.normal = Vec3::X;
+    event.material = "masonry".into();
+    event.surfaces = vec![EmissionSurface {
+        triangle: [Vec3::ZERO, Vec3::Z, 2.0 * Vec3::Z],
+        normal: Vec3::NEG_X,
+    }];
+
+    for layer in [Layer::Smoke, Layer::Fallout] {
+        let (particle, transform, dust) = spawn_particle(&event, layer, &mut 7, 0);
+        let offset = transform.translation - event.point;
+        assert!((offset.dot(event.normal) - 0.045).abs() < 1e-6);
+        assert!(offset.length() < 0.06);
+        assert!(particle.velocity.dot(event.normal) > 0.0);
+        assert!(dust.is_some());
+    }
+    let (particle, _, _) = spawn_particle(&event, Layer::Debris, &mut 7, 0);
+    let (default_particle, _, _) = spawn_particle(&burst(7), Layer::Debris, &mut 7, 0);
+    assert_ne!(particle.palette, default_particle.palette);
+}
+
+#[test]
 fn saturated_bursts_keep_feedback_share_assets_and_eventually_expire() {
     let mut app = app();
     let material_count = app.world().resource::<Assets<DustMaterial>>().len();
@@ -297,6 +321,17 @@ fn screen_footprint_and_distance_drive_lod() {
     );
     assert_eq!(far_app.world().resource::<VfxStats>().spawned, [4, 2, 6, 6]);
 
+    let mut mid_app = app();
+    mid_app
+        .world_mut()
+        .spawn((DemoCamera, Transform::from_xyz(0.0, 0.0, 35.0)));
+    mid_app.world_mut().write_message(burst(1));
+    mid_app.update();
+    assert_eq!(
+        mid_app.world().resource::<VfxStats>().spawned,
+        [4, 4, 12, 12]
+    );
+
     let mut saturated_app = app();
     let (mut smoke, mut transform, _) = spawn_particle(&burst(1), Layer::Smoke, &mut 89, 0);
     smoke.age = 0.2;
@@ -309,6 +344,40 @@ fn screen_footprint_and_distance_drive_lod() {
     let stats = saturated_app.world().resource::<VfxStats>();
     assert!(stats.estimated_coverage > 0.45);
     assert_eq!(stats.spawned[2], 8);
+}
+
+#[test]
+fn orthographic_smoke_budget_uses_projected_size_at_any_depth() {
+    let projection = Projection::Orthographic(OrthographicProjection {
+        area: Rect::new(-4.0, -2.0, 4.0, 2.0),
+        ..OrthographicProjection::default_3d()
+    });
+    let camera = Transform::from_xyz(0.0, 0.0, 8.0);
+    for depth in [0.0, -6.0] {
+        assert_eq!(
+            screen_footprint(&camera, Some(&projection), Vec3::Z * depth, 1.0),
+            1.0 / 32.0
+        );
+    }
+    assert_eq!(
+        screen_footprint(&camera, Some(&projection), Vec3::new(5.0, 0.0, 0.0), 1.0),
+        0.0
+    );
+
+    let mut app = app();
+    let world = app.world_mut();
+    world.spawn((DemoCamera, camera, projection));
+    let (mut smoke, mut transform, _) = spawn_particle(&burst(11), Layer::Smoke, &mut 11, 0);
+    smoke.age = 0.2;
+    transform.translation = Vec3::ZERO;
+    transform.scale = Vec3::splat(3.2);
+    world.spawn((smoke, transform, Visibility::Visible));
+    world.write_message(burst(7));
+    app.update();
+
+    let stats = app.world().resource::<VfxStats>();
+    assert!((stats.estimated_coverage - 0.32).abs() < 0.001);
+    assert_eq!(stats.spawned, [8, 8, 16, 24]);
 }
 
 #[test]

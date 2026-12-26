@@ -6,7 +6,7 @@ use crate::{
     camera::{CameraControl, FreeCamera},
     projectiles::{ResetProjectiles, RigidProjectile},
     scene::{BuildingInstance, DemoCamera},
-    settings::{DemoSettings, SETTINGS_APP_NAME, load_settings},
+    settings::{DemoSettings, load_settings},
     stress_runtime::StressSettings,
     vfx::{Particle, VfxSettings},
 };
@@ -18,9 +18,9 @@ pub(crate) struct PendingReload {
     pub settings: DemoSettings,
 }
 
-fn read_reload_settings() -> Result<DemoSettings, String> {
+pub(super) fn read_reload_settings(app_name: &str) -> Result<DemoSettings, String> {
     if let Some(directory) = bevy::platform::dirs::preferences_dir() {
-        let path = directory.join(SETTINGS_APP_NAME).join("settings.toml");
+        let path = directory.join(app_name).join("settings.toml");
         match fs::read_to_string(path) {
             Ok(source) => {
                 // SettingsPlugin uses defaults on a parse error. Keep the
@@ -35,7 +35,7 @@ fn read_reload_settings() -> Result<DemoSettings, String> {
     }
 
     let mut reader = App::new();
-    load_settings(&mut reader);
+    load_settings(&mut reader, app_name);
     Ok(reader
         .world_mut()
         .remove_resource::<DemoSettings>()
@@ -47,8 +47,9 @@ pub(super) fn begin_reload(
     server: &AssetServer,
     root: Entity,
     menu: &mut PauseMenu,
+    app_name: &str,
 ) {
-    let settings = match read_reload_settings() {
+    let settings = match read_reload_settings(app_name) {
         Ok(settings) => settings,
         Err(error) => {
             menu.status = error;

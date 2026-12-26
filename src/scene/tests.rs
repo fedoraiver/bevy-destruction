@@ -3,6 +3,466 @@ use super::*;
 use crate::{asset::ChunkRecord, fracture_detail::RimEdge};
 use bevy::{ecs::relationship::RelationshipTarget, mesh::VertexAttributeValues};
 
+fn instantiation_app(mut app: App) -> App {
+    use bevy::{gltf::GltfPlugin, scene::ScenePlugin, world_serialization::WorldAsset};
+
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin {
+            file_path: std::path::absolute(crate::test_fixtures::asset_root())
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            ..default()
+        },
+        ScenePlugin,
+        GltfPlugin::default(),
+        crate::asset::DestructibleAssetPlugin,
+    ))
+    .init_asset::<WorldAsset>()
+    .init_asset::<Mesh>()
+    .init_asset::<Image>()
+    .init_asset::<BuildingMaterial>()
+    .init_asset::<ShaderBuffer>()
+    .init_resource::<DemoSettings>()
+    .init_resource::<RimMaterials>()
+    .init_resource::<GeometryCache>()
+    .init_resource::<SurfaceMeshCache>()
+    .init_resource::<DetailStats>()
+    .add_systems(Update, (instantiate_pending, update_hint).chain());
+    app.finish();
+    app.cleanup();
+    app
+}
+
+fn wait_for_building(app: &mut App, root: Entity) {
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    loop {
+        let building = app.world().get::<BuildingInstance>(root).unwrap();
+        if building.bounds.is_some() || building.error.is_some() {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "asset loading did not settle: {:?}",
+            app.world()
+                .resource::<AssetServer>()
+                .get_load_states(building.asset.id())
+        );
+        app.update();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn scene_publishes_loaded_building_indices_and_shares_geometry_with_reload_candidate() {
+    use crate::{menu::PendingReload, physics::NeedsClusterRebuild};
+    use bevy::core_pipeline::prepass::DepthPrepass;
+
+    let mut app = instantiation_app(App::new());
+    app.add_systems(Startup, setup);
+    app.update();
+
+    let root = app
+        .world_mut()
+        .query_filtered::<Entity, With<BuildingInstance>>()
+        .single(app.world())
+        .unwrap();
+    wait_for_building(&mut app, root);
+
+    let world = app.world_mut();
+    let camera = world
+        .query_filtered::<Entity, With<DemoCamera>>()
+        .single(world)
+        .unwrap();
+    assert!(world.get::<DepthPrepass>(camera).is_some());
+    let building = world.get::<BuildingInstance>(root).unwrap();
+    assert_eq!(building.error, None);
+    assert!(world.get::<NeedsClusterRebuild>(root).is_some());
+    let bounds = building.bounds.unwrap();
+    assert!(bounds.min.is_finite() && bounds.max.cmpgt(bounds.min).all());
+
+    let assets = world.resource::<Assets<DestructibleAsset>>();
+    let manifest = &assets.get(&building.asset).unwrap().manifest;
+    assert_eq!(building.chunks.len(), manifest.chunks.len());
+    for record in &manifest.chunks {
+        let entity = building.chunks[&record.id];
+        let chunk = world.get::<ChunkInstance>(entity).unwrap();
+        assert!(chunk.alive);
+        assert!(!chunk.triangles.is_empty());
+        assert!(world.get::<Collider>(entity).is_some());
+        assert_eq!(world.get::<ChunkIdentity>(entity).unwrap().building, root);
+    }
+    assert_eq!(building.bonds.len(), manifest.bonds.len());
+    for record in &manifest.bonds {
+        let entity = building.bonds[&record.id];
+        let bond = world.get::<BondInstance>(entity).unwrap();
+        assert!(bond.active);
+        assert_eq!(
+            bond.endpoints,
+            [building.chunks[&record.a], building.chunks[&record.b]]
+        );
+        assert_eq!(world.get::<BondOfBuilding>(entity).unwrap().building, root);
+    }
+
+    let patch = world.get::<PatchInstance>(building.patches[0]).unwrap();
+    let geometry = patch.geometry.clone();
+    let chunk_id = patch.patch().a.clone();
+    let source_chunk = building.chunks[&chunk_id];
+    let asset = building.asset.clone();
+    let parent = world.get::<ChildOf>(root).unwrap().parent();
+    let mut candidate_settings = world.resource::<DemoSettings>().clone();
+    candidate_settings.detail = false;
+    let candidate = world
+        .spawn((
+            Name::new("Reload candidate"),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            ChildOf(parent),
+            BuildingInstance::pending(asset),
+            PendingReload {
+                settings: candidate_settings,
+            },
+        ))
+        .id();
+
+    app.update();
+
+    let world = app.world();
+    let candidate_instance = world.get::<BuildingInstance>(candidate).unwrap();
+    assert!(candidate_instance.bounds.is_some());
+    assert_eq!(candidate_instance.error, None);
+    assert_eq!(
+        world.get::<Visibility>(candidate),
+        Some(&Visibility::Hidden)
+    );
+    let candidate_chunk = candidate_instance.chunks[&chunk_id];
+    assert_ne!(source_chunk, candidate_chunk);
+    assert_eq!(
+        world
+            .get::<ChunkIdentity>(candidate_chunk)
+            .unwrap()
+            .building,
+        candidate
+    );
+    let candidate_patch = world
+        .get::<PatchInstance>(candidate_instance.patches[0])
+        .unwrap();
+    assert!(Arc::ptr_eq(&geometry, &candidate_patch.geometry));
+
+    let first_primitive = |chunk| {
+        chunk_primitives(world.get::<Children>(chunk), |entity| {
+            world.get::<ChunkPrimitive>(entity).is_some()
+        })
+        .next()
+        .unwrap()
+    };
+    let source_mesh = &world
+        .get::<Mesh3d>(first_primitive(source_chunk))
+        .unwrap()
+        .0;
+    let candidate_mesh = &world
+        .get::<Mesh3d>(first_primitive(candidate_chunk))
+        .unwrap()
+        .0;
+    assert_eq!(source_mesh, candidate_mesh);
+    assert!(world.resource::<Assets<Mesh>>().get(source_mesh).is_some());
+}
+
+#[test]
+fn incompatible_fracture_material_stays_on_a_separate_shared_mesh() {
+    use std::time::{Duration, Instant};
+
+    use bevy::gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode};
+
+    let mut app = instantiation_app(App::new());
+    let server = app.world().resource::<AssetServer>().clone();
+    let handle = server.load::<DestructibleAsset>("buildings/rectangle.destruction.json");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !server.is_loaded_with_dependencies(handle.id()) {
+        assert!(
+            Instant::now() < deadline,
+            "rectangle dependencies did not load: {:?}",
+            server.get_load_states(handle.id())
+        );
+        app.update();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let world = app.world_mut();
+    let asset = world
+        .resource::<Assets<DestructibleAsset>>()
+        .get(&handle)
+        .unwrap();
+    let record = &asset.manifest.chunks[0];
+    let chunk_id = record.id.clone();
+    let rest = record.transform();
+    let gltf = world.resource::<Assets<Gltf>>().get(&asset.gltf).unwrap();
+    let node = world
+        .resource::<Assets<GltfNode>>()
+        .get(&gltf.named_nodes[record.node.as_str()])
+        .unwrap();
+    let mesh = world
+        .resource::<Assets<GltfMesh>>()
+        .get(node.mesh.as_ref().unwrap())
+        .unwrap();
+    let [exterior, fracture] = mesh.primitives.as_slice() else {
+        panic!("rectangle fixture requires an exterior and a fracture primitive");
+    };
+    let exterior_source = exterior.mesh.clone();
+    let fracture_source = fracture.mesh.clone();
+    let fracture_material = fracture.material.as_ref().unwrap().clone();
+    assert_ne!(exterior.material.as_ref(), Some(&fracture_material));
+    world
+        .resource_mut::<Assets<GltfMaterial>>()
+        .get_mut(&fracture_material)
+        .unwrap()
+        .alpha_mode = AlphaMode::Blend;
+
+    let roots = ["First transparent fracture", "Second transparent fracture"].map(|name| {
+        world
+            .spawn((
+                Name::new(name),
+                Transform::IDENTITY,
+                BuildingInstance::pending(handle.clone()),
+            ))
+            .id()
+    });
+    app.update();
+
+    let world = app.world();
+    let render_meshes = roots.map(|root| {
+        let building = world.get::<BuildingInstance>(root).unwrap();
+        assert!(
+            building.bounds.is_some(),
+            "failed to instantiate: {:?}",
+            building.error
+        );
+        let chunk = building.chunks[&chunk_id];
+        let mut primitives = chunk_primitives(world.get::<Children>(chunk), |entity| {
+            world.get::<ChunkPrimitive>(entity).is_some()
+        });
+        let exterior = primitives.next().unwrap();
+        let fracture = primitives.next().unwrap();
+        assert!(primitives.next().is_none());
+        let materials = world.resource::<Assets<BuildingMaterial>>();
+        let exterior_material = materials
+            .get(
+                &world
+                    .get::<MeshMaterial3d<BuildingMaterial>>(exterior)
+                    .unwrap()
+                    .0,
+            )
+            .unwrap();
+        let fracture_material = materials
+            .get(
+                &world
+                    .get::<MeshMaterial3d<BuildingMaterial>>(fracture)
+                    .unwrap()
+                    .0,
+            )
+            .unwrap();
+        assert_eq!(exterior_material.base.alpha_mode, AlphaMode::Opaque);
+        assert_eq!(fracture_material.base.alpha_mode, AlphaMode::Blend);
+        assert_eq!(exterior_material.extension.settings.fracture.x, 0.0);
+        assert_eq!(fracture_material.extension.settings.fracture.x, 1.0);
+        [exterior, fracture].map(|entity| world.get::<Mesh3d>(entity).unwrap().0.clone())
+    });
+    assert_eq!(render_meshes[0], render_meshes[1]);
+    let [exterior, fracture] = &render_meshes[0];
+    assert_ne!(exterior, fracture);
+    assert_ne!(fracture, &fracture_source);
+    let meshes = world.resource::<Assets<Mesh>>();
+    let exterior_mesh = meshes.get(exterior).unwrap();
+    let fracture_mesh = meshes.get(fracture).unwrap();
+    assert_eq!(
+        mesh_triangles(exterior_mesh).unwrap(),
+        mesh_triangles(meshes.get(&exterior_source).unwrap()).unwrap()
+    );
+    let fracture_triangles = mesh_triangles(meshes.get(&fracture_source).unwrap()).unwrap();
+    assert_eq!(mesh_triangles(fracture_mesh).unwrap(), fracture_triangles);
+    let VertexAttributeValues::Float32x2(rest_xy) =
+        fracture_mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap()
+    else {
+        panic!("fracture mesh needs building-rest coordinates");
+    };
+    let VertexAttributeValues::Float32x3(positions) =
+        fracture_mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
+    else {
+        panic!("fracture mesh needs source positions");
+    };
+    assert!(rest_xy.iter().zip(positions).all(|(&xy, &p)| {
+        let point = rest.transform_point(Vec3::from_array(p));
+        xy == [point.x, point.y]
+    }));
+}
+
+#[test]
+fn startup_rejects_a_scene_path_outside_the_asset_root() {
+    use bevy::reflect::{PartialReflect, ReflectMut};
+
+    let mut app = instantiation_app(App::new());
+    {
+        let mut settings = app.world_mut().resource_mut::<DemoSettings>();
+        let ReflectMut::Struct(settings) = settings.reflect_mut() else {
+            panic!("DemoSettings must expose its named fields");
+        };
+        let scene = settings.field_mut("scene").unwrap();
+        *scene.try_downcast_mut::<String>().unwrap() = "../rectangle.destruction.json".into();
+    }
+    app.add_systems(Startup, setup);
+    app.update();
+
+    let world = app.world_mut();
+    let building = world.query::<&BuildingInstance>().single(world).unwrap();
+    assert_eq!(building.asset, Handle::default());
+    assert!(building.bounds.is_none() && building.chunks.is_empty());
+    assert!(
+        building
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("relative to assets/")
+    );
+    let hint = world
+        .query_filtered::<&Text, With<setup::Hint>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(
+        hint.0,
+        "Building error: Scene must be a .destruction.json path relative to assets/."
+    );
+}
+
+#[test]
+fn scene_reports_missing_manifest_without_publishing_geometry() {
+    let mut app = instantiation_app(App::new());
+    let missing = app
+        .world()
+        .resource::<AssetServer>()
+        .load("buildings/missing-scene-test-fixture.destruction.json");
+    let root = app
+        .world_mut()
+        .spawn(BuildingInstance::pending(missing))
+        .id();
+    let hint = app.world_mut().spawn((Text::default(), setup::Hint)).id();
+
+    wait_for_building(&mut app, root);
+
+    let world = app.world();
+    let building = world.get::<BuildingInstance>(root).unwrap();
+    let error = building.error.as_deref().unwrap();
+    assert!(error.contains("Check the asset path"));
+    assert_eq!(
+        world.get::<Text>(hint).unwrap().0,
+        format!("Building error: {error}")
+    );
+    assert!(building.bounds.is_none());
+    assert!(building.chunks.is_empty() && building.bonds.is_empty() && building.patches.is_empty());
+    assert!(
+        world
+            .get::<crate::physics::NeedsClusterRebuild>(root)
+            .is_none()
+    );
+}
+
+#[test]
+fn scene_distinguishes_a_failed_glb_from_loaded_geometry_that_disagrees_with_the_manifest() {
+    use std::path::Path;
+
+    use bevy::asset::{
+        LoadState, RecursiveDependencyLoadState,
+        io::{
+            AssetSourceBuilder, AssetSourceId,
+            memory::{Dir, MemoryAssetReader},
+        },
+    };
+    use sha2::{Digest, Sha256};
+
+    use crate::{physics::NeedsClusterRebuild, test_fixtures::asset_root};
+
+    let directory = asset_root().join("buildings");
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("rectangle.destruction.json")).unwrap(),
+    )
+    .unwrap();
+    let mesh_file = manifest["mesh_file"].as_str().unwrap();
+    let files = Dir::default();
+    files.insert_asset(
+        Path::new(mesh_file),
+        std::fs::read(directory.join(mesh_file)).unwrap(),
+    );
+
+    let mut broken_mesh = manifest.clone();
+    let invalid_glb = b"invalid glTF payload";
+    broken_mesh["mesh_file"] = "broken.glb".into();
+    broken_mesh["mesh_sha256"] = format!("{:x}", Sha256::digest(invalid_glb)).into();
+    files.insert_asset(Path::new("broken.glb"), invalid_glb.to_vec());
+    files.insert_asset(
+        Path::new("broken-mesh.destruction.json"),
+        serde_json::to_vec(&broken_mesh).unwrap(),
+    );
+
+    let mut mismatched_geometry = manifest;
+    mismatched_geometry["chunks"][0]["part_id"] = "different authored part".into();
+    files.insert_asset(
+        Path::new("mismatched-geometry.destruction.json"),
+        serde_json::to_vec(&mismatched_geometry).unwrap(),
+    );
+
+    let mut app = App::new();
+    app.register_asset_source(
+        AssetSourceId::Default,
+        AssetSourceBuilder::new(move || {
+            Box::new(MemoryAssetReader {
+                root: files.clone(),
+            })
+        }),
+    );
+    let mut app = instantiation_app(app);
+    for (path, message) in [
+        (
+            "broken-mesh.destruction.json",
+            "Building mesh could not load. Re-export the building.",
+        ),
+        (
+            "mismatched-geometry.destruction.json",
+            "Building data and mesh do not match. Re-export the building.",
+        ),
+    ] {
+        let server = app.world().resource::<AssetServer>().clone();
+        let asset = server.load(path);
+        let asset_id = asset.id();
+        let root = app
+            .world_mut()
+            .spawn((
+                Name::new("Pending building"),
+                BuildingInstance::pending(asset),
+            ))
+            .id();
+        wait_for_building(&mut app, root);
+
+        let states = server.get_load_states(asset_id).unwrap();
+        assert!(matches!(states.0, LoadState::Loaded));
+        if path == "broken-mesh.destruction.json" {
+            assert!(matches!(states.2, RecursiveDependencyLoadState::Failed(_)));
+        } else {
+            assert!(matches!(states.2, RecursiveDependencyLoadState::Loaded));
+        }
+        let world = app.world();
+        let building = world.get::<BuildingInstance>(root).unwrap();
+        assert_eq!(building.error.as_deref(), Some(message));
+        assert!(building.bounds.is_none());
+        assert!(
+            building.chunks.is_empty() && building.bonds.is_empty() && building.patches.is_empty()
+        );
+        assert!(world.get::<Children>(root).is_none());
+        assert!(world.get::<NeedsClusterRebuild>(root).is_none());
+    }
+}
+
 #[test]
 fn catalog_convex_proxies_build_runtime_colliders() {
     let root = crate::test_fixtures::asset_root();
@@ -33,6 +493,25 @@ fn catalog_convex_proxies_build_runtime_colliders() {
             }
         }
     }
+}
+
+#[test]
+fn degenerate_proxy_is_rejected_with_its_chunk_and_proxy_number() {
+    let mut record = crate::test_fixtures::beam_manifest().chunks.remove(0);
+    record.colliders.push(crate::asset::ColliderRecord {
+        kind: "convex_hull".into(),
+        vertices: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+        ],
+    });
+    let error = chunk_collider(&record).unwrap_err();
+    assert_eq!(
+        error,
+        format!("Invalid convex collider: {} (proxy 2)", record.id)
+    );
 }
 
 #[test]
@@ -311,7 +790,11 @@ fn remove_chunk(world: &mut World, root: Entity, id: &str) {
 
 #[test]
 fn hint_refreshes_on_damage_stress_removal_and_reload() {
-    use crate::{menu::PendingReload, physics::NeedsClusterRebuild, stress_runtime::StressState};
+    use crate::{
+        menu::PendingReload,
+        physics::NeedsClusterRebuild,
+        stress_runtime::{StressComponentReport, StressState},
+    };
 
     let mut app = App::new();
     app.add_systems(Update, update_hint);
@@ -323,9 +806,18 @@ fn hint_refreshes_on_damage_stress_removal_and_reload() {
         min: Vec3::ZERO,
         max: Vec3::ONE,
     });
-    app.world_mut()
-        .entity_mut(root)
-        .insert(StressState::default());
+    let mut stress = StressState::default();
+    stress.reports.push(StressComponentReport {
+        chunks: 3,
+        valid: false,
+        iterations: 0,
+        relative_residual: 1.0,
+        error: Some("solver did not converge".into()),
+        force_balance_error: 0.0,
+        moment_balance_error: 0.0,
+        max_displacement: 0.0,
+    });
+    app.world_mut().entity_mut(root).insert(stress);
     let hint = app.world_mut().spawn((Text::default(), setup::Hint)).id();
     let mut next = BuildingInstance::pending(Handle::default());
     next.error = Some("test failure".into());
@@ -341,18 +833,18 @@ fn hint_refreshes_on_damage_stress_removal_and_reload() {
     app.update();
     let text = app.world().get::<Text>(hint).unwrap();
     assert!(text.0.contains("3/3 chunks"));
-    assert!(text.0.contains("Stress:"));
+    assert!(text.0.contains("Stress: unavailable (retrying)"));
+    assert!(text.0.contains("1 unsolved components"));
 
     remove_chunk(app.world_mut(), root, "b");
     app.world_mut().entity_mut(root).insert(NeedsClusterRebuild);
+    let mut stress = app.world_mut().get_mut::<StressState>(root).unwrap();
+    stress.reports[0].valid = true;
+    stress.reports[0].max_displacement = 0.0025;
     app.update();
-    assert!(
-        app.world()
-            .get::<Text>(hint)
-            .unwrap()
-            .0
-            .contains("2/3 chunks")
-    );
+    let text = &app.world().get::<Text>(hint).unwrap().0;
+    assert!(text.contains("2/3 chunks"));
+    assert!(text.contains("0 unsolved components | 2.500 mm elastic estimate"));
     app.world_mut().entity_mut(root).remove::<StressState>();
     app.update();
     assert!(!app.world().get::<Text>(hint).unwrap().0.contains("Stress:"));
@@ -469,7 +961,8 @@ fn rim_cache_tracks_geometry_across_reload_and_releases_it_even_when_disabled() 
 #[test]
 fn damage_reuses_warmup_material_only_for_matching_rims() {
     let mut app = detail_app();
-    app.add_systems(Startup, warm_rim_pipeline);
+    app.add_systems(Startup, warm_rim_pipeline)
+        .add_systems(Update, maintain_rim_warmup);
     let patches = shared_patches();
     let concrete = spawn_instance(app.world_mut(), patches.clone());
     let steel = spawn_instance(app.world_mut(), patches);
@@ -487,12 +980,11 @@ fn damage_reuses_warmup_material_only_for_matching_rims() {
     app.update();
 
     let world = app.world_mut();
-    let warmup = world
-        .query_filtered::<&MeshMaterial3d<BuildingMaterial>, With<details::RimPipelineWarmup>>()
+    let (warmup, warmup_material) = world
+        .query_filtered::<(Entity, &MeshMaterial3d<BuildingMaterial>), With<details::RimPipelineWarmup>>()
         .single(world)
-        .unwrap()
-        .0
-        .id();
+        .unwrap();
+    let warmup_material = warmup_material.0.id();
     let rim = |chunk| {
         let entity = detail_entity(world, chunk).unwrap();
         world
@@ -501,9 +993,70 @@ fn damage_reuses_warmup_material_only_for_matching_rims() {
             .0
             .id()
     };
-    assert_eq!(rim(concrete_chunk), warmup);
-    assert_ne!(rim(steel_chunk), warmup);
+    assert_eq!(rim(concrete_chunk), warmup_material);
+    assert_ne!(rim(steel_chunk), warmup_material);
     assert_eq!(world.resource::<Assets<BuildingMaterial>>().len(), 2);
+
+    for _ in 1..89 {
+        app.update();
+    }
+    assert!(app.world().get_entity(warmup).is_ok());
+    app.update();
+    let world = app.world();
+    assert!(world.get_entity(warmup).is_err());
+    let rim = detail_entity(world, concrete_chunk).unwrap();
+    let material = &world
+        .get::<MeshMaterial3d<BuildingMaterial>>(rim)
+        .unwrap()
+        .0;
+    assert_eq!(material.id(), warmup_material);
+    assert!(
+        world
+            .resource::<Assets<BuildingMaterial>>()
+            .get(material)
+            .is_some()
+    );
+}
+
+#[test]
+fn fracture_rim_visibility_retains_its_state_between_lod_thresholds() {
+    let mut app = detail_app();
+    // Provide the mesh visibility inserted by Bevy's VisibilityPlugin.
+    app.world_mut()
+        .register_required_components::<Mesh3d, Visibility>();
+    app.add_systems(PostUpdate, detail_lod);
+    let root = spawn_instance(app.world_mut(), shared_patches());
+    remove_chunk(app.world_mut(), root, "b");
+    app.update();
+
+    let world = app.world_mut();
+    let chunk = world.get::<BuildingInstance>(root).unwrap().chunks["a"];
+    let rim = detail_entity(world, chunk).unwrap();
+    let camera = world
+        .spawn((
+            Name::new("LOD camera"),
+            DemoCamera,
+            GlobalTransform::IDENTITY,
+        ))
+        .id();
+    for (distance, expected) in [
+        (28.0, Visibility::Inherited),
+        (29.0, Visibility::Hidden),
+        (26.0, Visibility::Hidden),
+        (24.0, Visibility::Hidden),
+        (23.0, Visibility::Inherited),
+        (26.0, Visibility::Inherited),
+    ] {
+        *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
+            GlobalTransform::from_translation(Vec3::X * distance);
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(rim),
+            Some(&expected),
+            "at {distance} m"
+        );
+    }
+    assert_eq!(app.world().resource::<DetailStats>().active_meshes, 1);
 }
 
 #[test]

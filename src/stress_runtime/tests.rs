@@ -66,6 +66,48 @@ fn quiet_steps_keep_the_cached_stress_tick_until_the_inputs_change() {
 }
 
 #[test]
+fn stress_waits_for_published_geometry_and_recovers_when_the_asset_returns() {
+    let mut app = app(60.0);
+    let world = app.world_mut();
+    let pending = world
+        .spawn((
+            Name::new("Pending stress building"),
+            Transform::IDENTITY,
+            BuildingInstance::pending(Handle::default()),
+        ))
+        .id();
+    let ready = spawn_beam(world, Vec3::ZERO);
+    let asset_id = world.get::<BuildingInstance>(ready).unwrap().asset.id();
+    let asset = world
+        .resource_mut::<Assets<DestructibleAsset>>()
+        .remove(asset_id)
+        .unwrap();
+    tick(&mut app, 2);
+
+    let world = app.world_mut();
+    assert!(world.get::<StressState>(pending).is_none());
+    let waiting = world.get::<StressState>(ready).unwrap();
+    assert_eq!(waiting.numerical_solves, 0);
+    assert_eq!(waiting.broken_total, 0);
+    assert!(waiting.reports.is_empty());
+    assert!(bond_active(world, ready, RIGHT_BOND));
+
+    world
+        .resource_mut::<Assets<DestructibleAsset>>()
+        .insert(asset_id, asset)
+        .unwrap();
+    tick(&mut app, 2);
+
+    let world = app.world();
+    assert!(world.get::<StressState>(pending).is_none());
+    let solved = world.get::<StressState>(ready).unwrap();
+    assert!(solved.numerical_solves > 0);
+    assert!(solved.reports.iter().any(|report| report.valid));
+    assert!(solved.bonds[RIGHT_BOND].valid);
+    assert_eq!(solved.broken_total, 0);
+}
+
+#[test]
 fn overload_releases_a_still_connected_beam_and_keeps_shared_asset_instance_stable() {
     let mut app = app(60.0);
     app.world_mut()

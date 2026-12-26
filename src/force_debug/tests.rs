@@ -1,6 +1,230 @@
 use super::*;
 
 #[test]
+fn dynamic_load_overlay_updates_heat_inspection_and_clears_when_disabled() {
+    use crate::{
+        force_samples::{ImpulseSample, record_force, record_impulse},
+        scene::ChunkPrimitive,
+        stress::BondStress,
+        stress_runtime::StressSettings,
+        test_fixtures::{BEAM, LEFT_BOND, LEFT_SUPPORT, RIGHT_BOND, RIGHT_SUPPORT, spawn_beam},
+    };
+    use avian3d::prelude::{Collider, Gravity};
+    use bevy::{
+        camera::{CameraProjection, RenderTargetInfo},
+        gizmos::GizmoAsset,
+        mesh::MeshTag,
+    };
+
+    let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<CameraControl>()
+        .init_resource::<Time<Fixed>>()
+        .init_resource::<Gravity>()
+        .init_resource::<StressSettings>()
+        .init_resource::<Assets<DestructibleAsset>>()
+        .init_resource::<Assets<GizmoAsset>>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .add_message::<AssetEvent<DestructibleAsset>>()
+        .add_plugins(ForceDebugPlugin);
+
+    let world = app.world_mut();
+    world.spawn((
+        Window {
+            focused: true,
+            ..default()
+        },
+        PrimaryWindow,
+    ));
+    let projection = PerspectiveProjection::default();
+    let mut camera = Camera::default();
+    camera.computed.target_info = Some(RenderTargetInfo {
+        physical_size: UVec2::splat(500),
+        ..default()
+    });
+    camera.computed.clip_from_view = projection.get_clip_from_view();
+    world.spawn((
+        Name::new("Load inspection camera"),
+        DemoCamera,
+        camera,
+        Projection::Perspective(projection),
+        GlobalTransform::from_xyz(0.0, 1.1, 5.0),
+    ));
+    let building = spawn_beam(world, Vec3::ZERO);
+    let chunk_ids = [LEFT_SUPPORT, BEAM, RIGHT_SUPPORT];
+    let chunks = chunk_ids.map(|id| world.get::<BuildingInstance>(building).unwrap().chunks[id]);
+    let body = world
+        .spawn((
+            Name::new("Dynamic inspection cluster"),
+            ChildOf(building),
+            RigidBody::Dynamic,
+            GlobalTransform::IDENTITY,
+            Cluster {
+                chunks: chunk_ids.map(str::to_owned).to_vec(),
+                anchored: false,
+            },
+        ))
+        .id();
+    let primitives = chunks.map(|chunk| {
+        world.entity_mut(chunk).insert((
+            ChildOf(body),
+            ColliderOf { body },
+            InheritedVisibility::VISIBLE,
+        ));
+        let primitive = world.get::<Children>(chunk).unwrap()[0];
+        assert!(world.get::<ChunkPrimitive>(primitive).is_some());
+        world.entity_mut(primitive).insert(MeshTag::new(0));
+        primitive
+    });
+    world.get_mut::<ChunkInstance>(chunks[1]).unwrap().triangles = vec![[
+        Vec3::new(-1.0, 1.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(0.0, 1.25, 0.0),
+    ]];
+    for support in [chunks[0], chunks[2]] {
+        let mut chunk = world.get_mut::<ChunkInstance>(support).unwrap();
+        let center = chunk.transform.translation;
+        chunk.triangles = vec![[
+            center - Vec3::X * 0.1,
+            center + Vec3::X * 0.1,
+            center + Vec3::Y * 0.1,
+        ]];
+    }
+
+    let load = |force_n, utilization| BondStress {
+        force: [0.0, force_n, 0.0],
+        moment: [0.0, 0.0, 2500.0],
+        tension: force_n,
+        compression: 0.0,
+        shear: 0.0,
+        utilization,
+        strain_energy: 0.0,
+        section_exact: true,
+    };
+    let mut samples = world.resource_mut::<ForceSamples>();
+    record_force(
+        &mut samples,
+        DynamicForceSample {
+            building,
+            body,
+            chunks: chunk_ids.map(str::to_owned).to_vec(),
+            bonds: BTreeMap::from([
+                (LEFT_BOND.into(), load(2000.0, 0.75)),
+                (RIGHT_BOND.into(), load(1_500_000.0, 1.2)),
+            ]),
+            bond_signature: bond_signature([(LEFT_BOND, true), (RIGHT_BOND, true)]),
+            captured_at: 0.0,
+        },
+    );
+    for (chunk, impulse) in [
+        (BEAM, Vec3::Y * 200.0),
+        (BEAM, Vec3::Y * 1200.0),
+        (BEAM, Vec3::ZERO),
+        (BEAM, Vec3::splat(f32::NAN)),
+        (LEFT_SUPPORT, Vec3::Y * 5000.0),
+    ] {
+        record_impulse(
+            &mut samples,
+            ImpulseSample {
+                building,
+                chunk: chunk.into(),
+                impulse,
+                captured_at: 0.0,
+            },
+        );
+    }
+    let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(KeyCode::Digit9);
+    keys.press(KeyCode::AltLeft);
+    app.update();
+
+    let world = app.world_mut();
+    let mut panels = world.query::<(Entity, &hud::ForceHud)>();
+    let legend = panels
+        .iter(world)
+        .find_map(|(entity, panel)| matches!(panel, hud::ForceHud::Legend).then_some(entity))
+        .unwrap();
+    let inspector = panels
+        .iter(world)
+        .find_map(|(entity, panel)| matches!(panel, hud::ForceHud::Inspection).then_some(entity))
+        .unwrap();
+    let painted =
+        |world: &World| primitives.map(|entity| world.get::<MeshTag>(entity).unwrap().value);
+    let stats = world.resource::<ForceViewStats>();
+    assert_eq!((stats.static_bonds, stats.dynamic_bonds), (0, 2));
+    assert_eq!(stats.tinted_chunks, 3);
+    assert_eq!(stats.force_arrows, 1);
+    assert_eq!(stats.max_force_n, 1_500_000.0);
+    let inspection = stats.inspected.as_ref().unwrap();
+    assert_eq!(inspection.chunk, (building, BEAM.into()));
+    assert_eq!(inspection.bonds[0].id, RIGHT_BOND);
+    assert_eq!(inspection.impulse_ns, Some(1200.0));
+    assert_eq!(painted(world), [HEAT_AMBER_TAG, HEAT_RED_TAG, HEAT_RED_TAG]);
+    assert_eq!(world.get::<Node>(legend).unwrap().display, Display::Flex);
+    assert_eq!(world.get::<Node>(inspector).unwrap().display, Display::Flex);
+    let readout = &world.get::<Text>(inspector).unwrap().0;
+    assert!(readout.contains("U 120.0%  Impact J/10 ms"));
+    assert!(readout.contains("F 1.50 MN | M 2.50 kN*m"));
+    assert!(readout.contains("Contact J 1.20 kN*s"));
+
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear_just_pressed(KeyCode::Digit9);
+    let occluder = world
+        .spawn((
+            Name::new("Inspection occluder"),
+            Collider::cuboid(1.0, 1.0, 1.0),
+            Mesh3d(Handle::default()),
+            GlobalTransform::from_xyz(0.0, 1.1, 2.0),
+            InheritedVisibility::VISIBLE,
+        ))
+        .id();
+    app.update();
+
+    let world = app.world_mut();
+    let stats = world.resource::<ForceViewStats>();
+    assert_eq!(stats.pick_queries, 1);
+    assert!(stats.inspected.is_none());
+    assert_eq!(stats.force_arrows, 0);
+    assert_eq!(world.get::<Node>(inspector).unwrap().display, Display::None);
+    assert_eq!(painted(world), [HEAT_AMBER_TAG, HEAT_RED_TAG, HEAT_RED_TAG]);
+
+    world.despawn(occluder);
+    {
+        let mut samples = world.resource_mut::<ForceSamples>();
+        let bonds = &mut samples.dynamic[0].bonds;
+        bonds.get_mut(LEFT_BOND).unwrap().moment[0] = f64::INFINITY;
+        bonds.get_mut(RIGHT_BOND).unwrap().force[0] = f64::NAN;
+    }
+    app.update();
+
+    let world = app.world_mut();
+    let stats = world.resource::<ForceViewStats>();
+    assert_eq!(stats.dynamic_bonds, 0);
+    assert_eq!(stats.force_arrows, 0);
+    let inspection = stats.inspected.as_ref().unwrap();
+    assert_eq!(inspection.chunk, (building, BEAM.into()));
+    assert!(inspection.bonds.is_empty());
+    assert_eq!(inspection.impulse_ns, Some(1200.0));
+    assert_eq!(painted(world), [0, 0, 0]);
+    let readout = &world.get::<Text>(inspector).unwrap().0;
+    assert!(readout.contains("No valid connection loads"));
+    assert!(readout.contains("Contact J 1.20 kN*s"));
+
+    let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+    keys.release(KeyCode::Digit9);
+    keys.press(KeyCode::Digit9);
+    app.update();
+    let world = app.world();
+    let samples = world.resource::<ForceSamples>();
+    assert!(samples.dynamic.is_empty() && samples.impulses.is_empty());
+    assert_eq!(painted(world), [0, 0, 0]);
+    assert_eq!(world.get::<Node>(legend).unwrap().display, Display::None);
+    assert_eq!(world.resource::<ForceViewStats>().dynamic_bonds, 0);
+}
+
+#[test]
 fn force_directions_rotate_without_translation_and_obey_action_reaction() {
     let pose = GlobalTransform::from(
         Transform::from_xyz(17.0, -9.0, 3.0)
@@ -227,12 +451,14 @@ fn inspector_tracks_input_target_lifetime_and_asset_changes() {
         ..default()
     });
     camera.computed.clip_from_view = projection.get_clip_from_view();
-    world.spawn((
-        camera,
-        Projection::Perspective(projection),
-        GlobalTransform::from_xyz(0.0, 0.0, 5.0),
-        DemoCamera,
-    ));
+    let camera = world
+        .spawn((
+            camera,
+            Projection::Perspective(projection),
+            GlobalTransform::from_xyz(0.0, 0.0, 5.0),
+            DemoCamera,
+        ))
+        .id();
     let building = world.spawn_empty().id();
     let body = world
         .spawn((
@@ -280,6 +506,63 @@ fn inspector_tracks_input_target_lifetime_and_asset_changes() {
         app.world().resource::<Aim>().hit.as_ref().unwrap().key,
         (building, "front".into())
     );
+
+    let assert_pick_unavailable = |app: &mut App| {
+        app.update();
+        let aim = app.world().resource::<Aim>();
+        assert!(!aim.queried);
+        assert!(aim.hit.is_none());
+    };
+    app.world_mut().entity_mut(camera).remove::<DemoCamera>();
+    assert_pick_unavailable(&mut app);
+    app.world_mut().entity_mut(camera).insert(DemoCamera);
+
+    app.world_mut().get_mut::<Camera>(camera).unwrap().is_active = false;
+    assert_pick_unavailable(&mut app);
+    let mut view = app.world_mut().get_mut::<Camera>(camera).unwrap();
+    view.is_active = true;
+    let target = view.computed.target_info.take().unwrap();
+    assert_pick_unavailable(&mut app);
+    app.world_mut()
+        .get_mut::<Camera>(camera)
+        .unwrap()
+        .computed
+        .target_info = Some(RenderTargetInfo {
+        physical_size: UVec2::ZERO,
+        ..target
+    });
+    assert_pick_unavailable(&mut app);
+    app.world_mut()
+        .get_mut::<Camera>(camera)
+        .unwrap()
+        .computed
+        .target_info = Some(target);
+    app.update();
+    assert!(app.world().resource::<Aim>().hit.is_some());
+
+    app.world_mut()
+        .entity_mut(front)
+        .insert(InheritedVisibility::HIDDEN);
+    app.update();
+    let aim = app.world().resource::<Aim>();
+    assert!(aim.queried);
+    assert!(aim.hit.is_none());
+    app.world_mut()
+        .entity_mut(front)
+        .insert(InheritedVisibility::VISIBLE);
+
+    let former_owner = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .entity_mut(body)
+        .insert(ChildOf(former_owner));
+    app.update();
+    let aim = app.world().resource::<Aim>();
+    assert!(aim.queried);
+    assert!(aim.hit.is_none());
+    app.world_mut().entity_mut(body).insert(ChildOf(building));
+    app.update();
+    assert!(app.world().resource::<Aim>().hit.is_some());
+
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .release(KeyCode::AltLeft);
