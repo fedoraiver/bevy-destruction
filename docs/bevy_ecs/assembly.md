@@ -18,12 +18,6 @@
 
 首次 `On<Ready>` 依赖的数据和 `Observer` 要随 `Scene` 一起装配或提前注册。`commands.spawn_scene(...).insert(...)` 和链尾的 `.observe(...)` 在应用 `Scene` 的 `Command` 之后才执行。例如当前相机的 `DemoCamera` 在链尾插入，首次 `Ready` 处理函数不能假定它已存在。[spawn_scene 实现](https://github.com/bevyengine/bevy/blob/a0577b5c6a7b208719dd761c5c6a7a539e472a97/crates/bevy_scene/src/spawn.rs#L360-L371) · [Ready 触发点](https://github.com/bevyengine/bevy/blob/a0577b5c6a7b208719dd761c5c6a7a539e472a97/crates/bevy_scene/src/resolved_scene.rs#L301-L316)
 
-## 发布建筑与重载
-
-1. [instantiate_pending](../../src/scene/instance.rs) 等待清单及依赖，检查加载失败，准备几何、碰撞代理和质量属性。先排队创建碎块、连接和面片，最后向建筑根写入含索引及 `bounds` 的 `BuildingInstance` 和 `NeedsClusterRebuild`。这样下游首次读到完整索引时就能找到其中的 `Entity`。
-2. [重载](../../src/menu/reload.rs)使用隐藏的 `PendingReload` 候选。当前建筑与候选可同时存在，面向当前场景的 [HUD](../../src/scene/setup.rs) 用 `Without<PendingReload>` 排除候选。`Visibility::Hidden` 本身不会让普通 `Query` 跳过它。
-3. 候选出错时保留原场景并清理候选，仍在加载时继续等待。成功后才提交新设置、清理旧建筑和撞击物、重置相机并显示新建筑。此时首次分簇仍要等到[固定步](../plugin.md#固定步)。
-
-验证时分别检查加载中、失败、成功和销毁，尤其要确认[共享资产的另一栋建筑](../../src/scene/tests.rs)不受影响。
+建筑实例发布与场景重载见[应用装配与交互](../architecture/application.md#发布建筑与重载)。
 
 [返回 ECS 索引](README.md)

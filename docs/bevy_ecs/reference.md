@@ -35,7 +35,7 @@
 | 跨调用保留状态 | `register_system` 返回 `SystemId`，在注册它的 `World` 里用 `World::run_system` 当场执行，或用 `Commands::run_system` 排队。注销后原 ID 失效。适合缓存的函数也可用 `run_system_cached`。 |
 | 组合两个计算步骤 | `IntoSystem` 把函数转换成 `System`，`.pipe()` 把前者的返回值传给后者的 `In<T>`。需要独立排序和同步时，分别注册到 [Schedule](scheduling.md#声明依赖)。 |
 
-[重建入口](../../src/physics/rebuild.rs)用 `QueryState` 收集待处理建筑，用两个 `SystemState` 分别访问 `TransformHelper` 和 `MassPropertyHelper`。[测试辅助函数](../../src/physics/mod.rs)单次执行重建，涉及真实物理顺序时改用[最小 App](../testing.md#验证-ecs-行为)。[SystemState](https://docs.rs/bevy_ecs/0.20.1/bevy_ecs/system/struct.SystemState.html) · [RunSystemOnce](https://docs.rs/bevy_ecs/0.20.1/bevy_ecs/system/trait.RunSystemOnce.html)
+[重建入口](../../src/physics/rebuild.rs)用 `QueryState` 收集待处理建筑，用两个 `SystemState` 分别访问 `TransformHelper` 和 `MassPropertyHelper`。[测试辅助函数](../../src/physics/mod.rs)单次执行重建，涉及真实物理顺序时改用[最小 App](../testing/README.md#验证-ecs-行为)。[SystemState](https://docs.rs/bevy_ecs/0.20.1/bevy_ecs/system/struct.SystemState.html) · [RunSystemOnce](https://docs.rs/bevy_ecs/0.20.1/bevy_ecs/system/trait.RunSystemOnce.html)
 
 ## State 转换边界
 

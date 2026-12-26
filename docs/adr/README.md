@@ -47,4 +47,4 @@ Status: proposed
 
 ## 历史记录
 
-旧编号 0001–0028 可从[清理前的设计记录索引](https://github.com/fedoraiver/bevy-destruction/blob/71c59b3ea5a22d89f38dc39fe0c549ba76c9979e/docs/notes/README.md)追溯。现行契约见[破坏插件说明](../plugin.md)、[资产格式](../../tools/blender/ASSET_FORMAT.md)及[开发规范](../development.md)。新记录按上面的日期和阶段组织。
+旧编号 0001–0028 可从[清理前的设计记录索引](https://github.com/fedoraiver/bevy-destruction/blob/71c59b3ea5a22d89f38dc39fe0c549ba76c9979e/docs/notes/README.md)追溯。现行契约见[项目架构](../architecture/README.md)、[资产格式](../assets/destruction-format.md)及[开发规范](../development.md)。新记录按上面的日期和阶段组织。

@@ -4,7 +4,7 @@
 
 [工作区](../../../Cargo.toml)关闭 `avian3d` 的默认 features，显式启用 `3d`、`parry-f32` 和 `parallel`。`parry-f32` 带入 `default-collider`，提供本项目使用的 `Collider` 和空间查询。项目直接从清单生成凸碰撞代理，未启用 Avian 的 `collider-from-mesh`。[Avian feature 清单](https://docs.rs/avian3d/0.8.0/avian3d/#feature-flags)
 
-[DemoPlugin](../../../apps/game/src/lib.rs) 设置 `Time::<Fixed>::from_hz(60.0)` 并安装一次 `PhysicsPlugins::default()`。[桌面与无窗验收](../../development.md#工作区与应用入口)共用这份配置。单独搭建测试 `App` 时，按用例需要安装物理插件和设置时钟。
+[DemoPlugin](../../../apps/game/src/lib.rs) 设置 `Time::<Fixed>::from_hz(60.0)` 并安装一次 `PhysicsPlugins::default()`。[桌面与无窗验收](../../architecture/application.md#工作区与应用入口)共用这份配置。单独搭建测试 `App` 时，按用例需要安装物理插件和设置时钟。
 
 | Plugin | 在应用中的职责 |
 | --- | --- |

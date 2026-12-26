@@ -7,7 +7,7 @@
 | 阶段 | 适用场景 | 项目实例 |
 | --- | --- | --- |
 | `Startup` | 一次性装配 | [场景根与相机](../../src/scene/setup.rs)、[地面](../../src/physics/ground.rs) |
-| `FixedUpdate`、`FixedPostUpdate` | 按模拟时间推进 | [生成撞击物](../../src/projectiles/mod.rs)、[承载与断裂](../plugin.md#固定步) |
+| `FixedUpdate`、`FixedPostUpdate` | 按模拟时间推进 | [生成撞击物](../../src/projectiles/mod.rs)、[承载与断裂](../architecture/physics.md#固定步) |
 | `Update` | 逐帧读取输入、更新业务状态 | [重载与菜单](../../src/menu/mod.rs)、[飞行相机](../../src/camera/mod.rs)、[工具](../../src/interaction/mod.rs) |
 | `PostUpdate` | 依赖传播后位姿或可见性的表现 | [边带细节](../../src/scene/mod.rs)排在 `TransformSystems::Propagate` 后，[受力拾取](../../src/force_debug/mod.rs)还要等可见性检查与资产通知。 |
 
@@ -33,7 +33,7 @@
 
 单步修改优先用内建 API。多个入口要复用同一组结构修改时，定义具名 `Command`，用 `commands.queue(...)` 提交。只携带必要的 ID 和输入。在 `apply` 中独占访问 `World`，重新检查目标及业务条件，先处理失效、重复和失败，再写入。调用方应区分“已入队”和“已完成”。耗时计算由负责该阶段的 `System` 执行。
 
-需要在同一流程中反复修改并读取派生状态时，可使用独占 `System`，写明必须同步完成的原因。例如 [rebuild_clusters](../../src/physics/rebuild.rs) 在销毁旧簇前要确认换属生效，计算速度前还要拿到新质心。验证这类依赖时，在[消费方读取的时点](../testing.md#验证-ecs-行为)检查结果。
+需要在同一流程中反复修改并读取派生状态时，可使用独占 `System`，写明必须同步完成的原因。例如 [rebuild_clusters](../../src/physics/rebuild.rs) 在销毁旧簇前要确认换属生效，计算速度前还要拿到新质心。验证这类依赖时，在[消费方读取的时点](../testing/README.md#验证-ecs-行为)检查结果。
 
 ## bevy_state 与有限状态机
 

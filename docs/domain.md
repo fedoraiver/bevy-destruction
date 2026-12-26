@@ -6,11 +6,11 @@
 
 | 要确认的问题 | 阅读路径 | 容易混淆的边界 |
 | --- | --- | --- |
-| Blender 导出的资产能否加载 | [制作与导出](../tools/blender/README.md#生成与导出规则) → [v2 格式](../tools/blender/ASSET_FORMAT.md) → [清单加载](../src/asset/loader.rs)与 [GLB 校验](../src/asset/gltf.rs) | 制作输入版本与运行时清单版本分别演进。`asset_id` 标识结构与制作输入，`mesh_sha256` 校验实际 GLB 字节。 |
-| 一条连接断开会影响哪些碎块 | [资产与结构图](plugin.md#资产与结构图) → [实例与刚体簇](plugin.md#实例与刚体簇) → [结构实体](../src/scene/entities.rs) | 先确定建筑实例，再用清单 ID 查碎块和连接。承载面片与显示面片可以有不同数量。 |
-| 建筑何时失去支撑或拆簇 | [固定步](plugin.md#固定步) → [Avian 调度](bevy_plugins/avian3d/simulation.md#在哪个阶段读写) → [簇重建](../src/physics/rebuild.rs) | 锚定取决于到存活固定支撑的连通性，接地或休眠不能证明锚定。撞击断键与随后重建分属两个固定步。 |
-| 受力显示为什么改变 | [承载与断裂](plugin.md#承载与断裂) → [受力诊断](demo.md#受力诊断) → [样本与有效期](../src/force_samples/mod.rs) | 分清连接内力、承载率和实际接触冲量，核对单位、采样时刻和失效条件。 |
-| 桌面与无窗运行结果为何不同 | [应用入口](development.md#工作区与应用入口) → [设置和操作](demo.md) → [无窗装配与取证](testing.md#无窗装配与取证) | 分别核对默认值、启动时实际读取的设置、重载结果及观测时点。 |
+| Blender 导出的资产能否加载 | [制作与导出](assets/blender.md#生成与导出规则) → [v2 格式](assets/destruction-format.md) → [清单加载](../src/asset/loader.rs)与 [GLB 校验](../src/asset/gltf.rs) | 制作输入版本与运行时清单版本分别演进。`asset_id` 标识结构与制作输入，`mesh_sha256` 校验实际 GLB 字节。 |
+| 一条连接断开会影响哪些碎块 | [资产与结构图](architecture/structure.md#资产与结构图) → [实例与刚体簇](architecture/structure.md#实例与刚体簇) → [结构实体](../src/scene/entities.rs) | 先确定建筑实例，再用清单 ID 查碎块和连接。承载面片与显示面片可以有不同数量。 |
+| 建筑何时失去支撑或拆簇 | [固定步](architecture/physics.md#固定步) → [Avian 调度](bevy_plugins/avian3d/simulation.md#在哪个阶段读写) → [簇重建](../src/physics/rebuild.rs) | 锚定取决于到存活固定支撑的连通性，接地或休眠不能证明锚定。撞击断键与随后重建分属两个固定步。 |
+| 受力显示为什么改变 | [承载与断裂](architecture/physics.md#承载与断裂) → [受力诊断](architecture/presentation.md#受力诊断) → [样本与有效期](../src/force_samples/mod.rs) | 分清连接内力、承载率和实际接触冲量，核对单位、采样时刻和失效条件。 |
+| 桌面与无窗运行结果为何不同 | [应用入口](architecture/application.md#工作区与应用入口) → [设置和操作](player-guide.md) → [无窗装配与取证](testing/app-acceptance.md#无窗装配与取证) | 分别核对默认值、启动时实际读取的设置、重载结果及观测时点。 |
 
 ## 术语与决定
 

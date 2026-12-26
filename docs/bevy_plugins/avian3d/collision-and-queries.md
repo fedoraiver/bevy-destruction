@@ -6,7 +6,7 @@
 
 1. 从 `collider1`、`collider2` 分别查 `ChunkIdentity` 和 `ChunkInstance.alive`，再通过 `ColliderOf.body` 查当前簇，并核对簇的 `ChildOf` 指向同一栋建筑。一个簇可有多个碎块参与撞击，只按刚体配对会丢失受载位置。
 2. 各接触点的 `-normal_speed` 表示法向接近速度。生产逻辑用 `pair.total_normal_impulse()` 取法向冲量的矢量和，对第一侧取负，第二侧取正。`total_normal_impulse_magnitude()` 累加各冲量的大小，法线方向不同时，结果可能大于矢量和的长度。
-3. Avian 已把冲量施加到刚体。结构求解仅用这些数据判断连接失效，重复施加会改变运动。有效撞击按无序碰撞体对记入 `ImpactState.touching`，连续出现在活跃接触中的同一对只消费一次。速度门槛、载荷换算和断裂预算见[接触撞击和动态簇](../../plugin.md#接触撞击和动态簇)。
+3. Avian 已把冲量施加到刚体。结构求解仅用这些数据判断连接失效，重复施加会改变运动。有效撞击按无序碰撞体对记入 `ImpactState.touching`，连续出现在活跃接触中的同一对只消费一次。速度门槛、载荷换算和断裂预算见[接触撞击和动态簇](../../architecture/physics.md#接触撞击和动态簇)。
 
 [高速撞击物](../../../src/projectiles/launch.rs)使用 `SweptCcd` 并显式设置 `CcdFilter::ALL`，让扫掠覆盖已脱落的动态簇。Avian 默认的扫掠过滤器只覆盖静态和运动学刚体。
 

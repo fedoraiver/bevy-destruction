@@ -13,7 +13,7 @@
 
 Avian 的 `PhysicsSystems::StepSimulation` 在 `FixedPostUpdate` 内运行独立的 `PhysicsSchedule`，进入时将通用 `Time` 切换为 `Time<Physics>`，求解器子步中再切换为 `Time<Substeps>`。外层的[过载损伤](../../../src/stress_runtime/overload.rs)和撞击物寿命按 `Time<Fixed>` 累计。单独调节 Avian 的时间倍率会让这两项计时与物理运动脱节。
 
-要观察求解前的接触速度，参照[落地追踪](../../../src/projectiles/tests.rs)中的 `trace_landing_contact_speeds`，在 `PhysicsSchedule` 中排到 `PhysicsStepSystems::NarrowPhase` 之后、`PhysicsStepSystems::Solver` 之前。跨 `Schedule` 的 `.after()` 不能建立这个顺序。[Avian 调度入口](https://docs.rs/avian3d/0.8.0/avian3d/#scheduling) · [开启落地追踪](../../testing.md#落地断裂与失支撑)
+要观察求解前的接触速度，参照[落地追踪](../../../src/projectiles/tests.rs)中的 `trace_landing_contact_speeds`，在 `PhysicsSchedule` 中排到 `PhysicsStepSystems::NarrowPhase` 之后、`PhysicsStepSystems::Solver` 之前。跨 `Schedule` 的 `.after()` 不能建立这个顺序。[Avian 调度入口](https://docs.rs/avian3d/0.8.0/avian3d/#scheduling) · [开启落地追踪](../../testing/physics.md#落地断裂与失支撑)
 
 ## 选择位姿来源
 
@@ -29,7 +29,7 @@ Avian 的 `PhysicsSystems::StepSimulation` 在 `FixedPostUpdate` 内运行独立
 
 1. 保存父簇运动状态。对离开旧刚体的碎块插入 `ColliderDisabled` 并调用 `world.flush()`，清除旧接触。失效碎块移除 `Collider` 和 `ColliderOf`，挂回建筑。
 2. 创建新簇，保持存活碎块的局部位姿并改写 `ChildOf`。Avian 自动将 `ColliderOf.body` 指向层级中最近的刚体。等 `world.flush()` 应用相关命令后再销毁旧刚体，避免级联删除仍指向旧簇的碎块。
-3. 恢复存活碎块的碰撞并刷新命令。用 `MassPropertyHelper::update_mass_properties` 立即计算新簇质量和质心，再按[速度继承公式](../../plugin.md#实例与刚体簇)写入 `LinearVelocity`。仅复制父簇线速度会漏掉旋转造成的质心速度差。
+3. 恢复存活碎块的碰撞并刷新命令。用 `MassPropertyHelper::update_mass_properties` 立即计算新簇质量和质心，再按[速度继承公式](../../architecture/structure.md#实例与刚体簇)写入 `LinearVelocity`。仅复制父簇线速度会漏掉旋转造成的质心速度差。
 
 用[拆簇回归](../../../src/physics/tests.rs)分别检查重建结束时的 `ColliderOf.body`、自由拆分后首步的动量，以及持续接触中旧刚体是否从活跃和休眠接触对中消失。
 

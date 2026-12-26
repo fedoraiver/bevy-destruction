@@ -12,6 +12,6 @@
 
 - 在套件的 `CASES` 声明检查项，在 `exercise` 中用同一标识进入 `game.case(...)`，将前后读数和必要截图写入 `evidence`。新套件要在 [run.py](../../../scripts/acceptance/run.py) 中选择运行入口，加入 `BASELINE_SCENES` 的套件也会进入默认场景矩阵。
 - 用 `wait_for_building(game, scenario)` 等待场景就绪。用 `resource(game, "impact_stats")` 读取统计，或用 `rows(game, "projectile")` 查询匹配的 `Entity`。通过原生键鼠输入触发操作，再用 `wait_for_state` 等待与基线相比可观察的变化。
-- `snapshot` 会发出多次 BRP 请求，期间可能推进多个固定步。上述计数增加只能说明观察期间发生过接触和断键。需要确认特定接触在哪一步断开了哪条连接时，用 [Rust 接触回归](../../../src/projectiles/tests.rs)。离屏运行后按[取证说明](../../testing.md#无窗装配与取证)核对报告中的断言和证据。
+- `snapshot` 会发出多次 BRP 请求，期间可能推进多个固定步。上述计数增加只能说明观察期间发生过接触和断键。需要确认特定接触在哪一步断开了哪条连接时，用 [Rust 接触回归](../../../src/projectiles/tests.rs)。离屏运行后按[取证说明](../../testing/app-acceptance.md#无窗装配与取证)核对报告中的断言和证据。
 
 [返回无窗接入说明](README.md)

@@ -11,6 +11,6 @@
 | 请求可以延迟多久？何时要合并、排队或立即响应？ | [ECS 通信](communication.md) · `Message`、`Event`、`EntityEvent`、`Observer` |
 | 如何排查框架内部行为或在测试中手动运行 `System`？ | [机制参考](reference.md) · 存储、派发、按需执行、反射、跨 `World` 访问 |
 
-追踪一次破坏时，从[工具输入](../../src/interaction/input.rs)找到请求类型，按[通信方式](communication.md#按消费时机选择)定位接收方，再对照[固定步顺序](../plugin.md#固定步)确定断言时点。修改接入方式时查[外部插件指南](../bevy_plugins/README.md)。
+追踪一次破坏时，从[工具输入](../../src/interaction/input.rs)找到请求类型，按[通信方式](communication.md#按消费时机选择)定位接收方，再对照[固定步顺序](../architecture/physics.md#固定步)确定断言时点。修改接入方式时查[外部插件指南](../bevy_plugins/README.md)。
 
-[开发规范](../development.md) · [破坏插件说明](../plugin.md) · [测试指南](../testing.md#选择验证入口)
+[开发规范](../development.md) · [Bevy App 与项目模块](../architecture/README.md) · [测试指南](../testing/README.md#选择验证入口)
