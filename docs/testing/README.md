@@ -46,6 +46,21 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
+## 本地 Rust 源码覆盖率
+
+用 PowerShell 7 从仓库根目录运行。先为当前 Rust 工具链安装 LLVM 工具，切换工具链后也要安装对应版本。[Rust 插桩覆盖率](https://doc.rust-lang.org/rustc/instrument-coverage.html)
+
+```powershell
+rustup component add llvm-tools
+pwsh -NoProfile -File scripts/coverage.ps1
+```
+
+脚本按默认的静态链接测试配置为 `bevy-destruction` 的库测试插桩，在 `apps/game/` 执行测试以便读取仓库资产。覆盖率构建产物可在 `tmp/coverage/target/` 复用，每次运行的计数和报告独立保存在 `tmp/coverage/run-*/`。`summary.txt` 汇总行、函数和区域覆盖率，`html/index.html` 可逐文件查看执行次数，`tests.log` 保存测试标准输出。
+
+行覆盖率是已有执行计数的可执行行占已统计可执行行的比例。统计范围为库测试目标中有覆盖率映射的 `src/` 与 `apps/game/src/` 源码，排除 `tests.rs`、`*_tests.rs`、`test_fixtures.rs` 和测试场景目录 `src/catalog/`。生产文件内映射到测试辅助代码的行也会计入。比较结果时使用相同的工具链、平台、编译配置和过滤范围。[LLVM 覆盖率报告](https://llvm.org/docs/CommandGuide/llvm-cov.html)
+
+桌面入口与离屏验收程序分别按[验证入口](#选择验证入口)执行。覆盖率用于本地诊断，测试结果仍按各自的断言和验收条件判定。
+
 ## 专项验证
 
 - [无窗验收](app-acceptance.md)记录命令、用例选择和取证方式。

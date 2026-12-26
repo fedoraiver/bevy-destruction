@@ -40,4 +40,4 @@ cargo run --locked
 
 ## 验证
 
-[测试指南](docs/testing/README.md)汇总 Rust 检查、无窗验收及专项验证。构建离屏程序和运行场景矩阵见[无窗验收](docs/testing/app-acceptance.md#无窗验收)。
+[测试指南](docs/testing/README.md)汇总 Rust 检查、[本地源码覆盖率](docs/testing/README.md#本地-rust-源码覆盖率)和专项验证。构建离屏程序和运行场景矩阵见[无窗验收](docs/testing/app-acceptance.md#无窗验收)。
