@@ -164,7 +164,7 @@ pub(super) fn animate_particles(
                                 particle.sweep_origin + *direction * hit.distance + normal * 0.003;
                             let tangent = particle.velocity - normal * speed;
                             particle.velocity = tangent * 0.58 - normal * speed * 0.28;
-                            particle.bounces += 1;
+                            particle.bounces = particle.bounces.saturating_add(1);
                             stats.collisions += 1;
                             if normal.y > 0.5
                                 && static_collider(hit.entity)

@@ -29,7 +29,7 @@
 | 归属与清理 | 在 `World` 中创建共享资产的两个实例，检查来源、反向集合与销毁结果 | [场景测试](../../src/scene/tests.rs)确认连接与面片随所属建筑清理，另一建筑的几何仍可用。 |
 | 目标订阅与事件传播 | 最小 `App` 需注册 `PointerTraversal` 查询的 `Window` 类型。运行 `Startup` 后对按钮子标签触发 `PointerClick` | [菜单测试](../../src/menu/tests.rs)核对三个按钮各自的 `Observer` 名称和目标、主键与次键的区别，以及销毁按钮并应用命令后的清理结果。 |
 | 变更检测、排序与缓存失效 | 对比连续更新中的变更版本和网格内容 | [相机测试](../../src/camera/tests.rs)检查捕获状态稳定和无输入时的变更版本。[边带测试](../../src/scene/tests.rs)反转建筑创建顺序验证预算分配，另让同一资产 ID 的新旧几何并存，关闭细节后检查最后一份缓存也会释放。[表面网格回归](../../src/scene/tests.rs)用 `AssetEvent::Modified` 模拟版本更新，检查新旧实例的图元合并结果。 |
-| 材质与特效参数 | 用纯计算核对分类、随机序列和着色参数，再运行离屏用例 | [材质分类](../../src/material/tests.rs)覆盖别名和回退值，[烟尘参数](../../src/dust_material/tests.rs)核对随时间更新的字段，[特效发射](../../src/vfx/tests.rs)检查预算、禁用期间的消息消费、碎屑过期后的扫掠轮转和延迟发射期间的缓冲写入。 |
+| 材质与特效参数 | 用纯计算核对分类、随机序列和着色参数，再运行离屏用例 | [材质分类](../../src/material/tests.rs)覆盖别名和回退值，[烟尘参数](../../src/dust_material/tests.rs)核对随时间更新的字段，[特效回归](../../src/vfx/tests.rs)检查预算、禁用期间的消息消费、碎屑过期后的扫掠轮转、计数饱和后的继续反弹和延迟发射期间的缓冲写入。 |
 | 单次操作的直接结果 | [单独运行 System](../bevy_ecs/reference.md#手动查询与运行-system)，避免额外推进模拟 | [拆簇回归命令](../bevy_plugins/avian3d/usage.md#用最小-app-验证一次拆簇)在重建结束时检查换属、质量与速度。 |
 | 同一次更新中的顺序与可见性 | 在最小 `App` 中注册生产 `System` 与必要前序，运行目标 `Schedule` | [发射测试](../../src/projectiles/tests.rs)先用 `app.update()` 建立旧位姿基线，再单独运行 `Update`，在下一次位姿传播前核对发射方向。另一个用例检查重置后同次更新的新请求仍在队列中。 |
 | 跨步缓存、渐进断裂与接触 | 安装相关 `Plugin`，用 `TimeUpdateStrategy::ManualDuration` 控制 `App::update` | [承载回归](../../src/stress_runtime/tests.rs)比较不同步长下的断裂时间，[接触回归](../../src/projectiles/tests.rs)检查实际碰撞后的断键。 |

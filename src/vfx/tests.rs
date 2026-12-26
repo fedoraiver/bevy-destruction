@@ -350,6 +350,46 @@ fn debris_sweeps_follow_emission_order_across_expirations() {
 }
 
 #[test]
+fn debris_keeps_bouncing_at_the_counter_limit() {
+    let mut app = app();
+    app.add_plugins((TransformPlugin, PhysicsPlugins::default()));
+    app.finish();
+    app.cleanup();
+    app.world_mut().spawn((
+        RigidBody::Static,
+        Collider::cuboid(0.2, 3.0, 3.0),
+        Transform::IDENTITY,
+        ChunkInstance {
+            alive: true,
+            triangles: Vec::new(),
+            transform: Transform::IDENTITY,
+            mass_properties: MassProperties3d::ZERO,
+            material: "concrete".into(),
+        },
+    ));
+    let (mut particle, _, _) = spawn_particle(&burst(1), Layer::Debris, &mut 71, 0);
+    let transform = Transform::from_translation(Vec3::X);
+    particle.age = 0.0;
+    particle.bounces = u8::MAX;
+    particle.velocity = Vec3::NEG_X * 3.0;
+    particle.sweep_origin = transform.translation;
+    let entity = app
+        .world_mut()
+        .spawn((particle, transform, Visibility::Visible))
+        .id();
+
+    for _ in 0..30 {
+        app.update();
+    }
+
+    assert_eq!(app.world().resource::<VfxStats>().collisions, 1);
+    let particle = app.world().get::<Particle>(entity).unwrap();
+    assert_eq!(particle.bounces, u8::MAX);
+    assert!(particle.velocity.x > 0.0);
+    assert!(!particle.settled);
+}
+
+#[test]
 fn heavy_debris_bounces_and_releases_when_support_moves_or_is_removed() {
     let mut app = app();
     app.add_plugins((TransformPlugin, PhysicsPlugins::default()));
