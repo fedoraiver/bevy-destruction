@@ -1,0 +1,2 @@
+[alias]
+bevy-run = "run --profile bevy-dev --features bevy/dynamic_linking"

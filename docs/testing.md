@@ -11,6 +11,7 @@
 | 清单校验、图连通性、应力计算等纯逻辑 | 用所属模块的测试验证边界和解析结果。保留数值夹具的输入几何与容差。[资产](../src/asset/tests.rs) · [结构图](../src/structure/tests.rs) · [弹性求解](../src/stress/tests.rs) |
 | ECS 生命周期、执行顺序、接触或分簇行为 | 按[验证 ECS 行为](#验证-ecs-行为)选择 `World`、单次 `System`、`Schedule` 或最小 `App`，在消费方读取时断言结果。 |
 | 玩家输入、相机、材质、特效或完整应用装配 | 运行匹配的离屏验收用例，读取验收报告、日志和必要的阶段截图。[无窗命令](../README.md#无窗验收) |
+| [桌面动态链接构建](development.md#动态链接开发构建) | 在 Windows MSVC 上运行 `cargo bevy-run --locked`，确认窗口创建且默认设置下日志出现 `Instantiated rectangle`。在 Visual Studio 开发者终端运行 `dumpbin /dependents target/bevy-dev/bevy-destruction.exe`，确认依赖列表包含 `bevy_dylib.dll`。 |
 | Blender 导出、凸代理、GLB 或接触面格式 | 运行 Blender 测试，并用 Rust 资产测试验证运行时消费入口。[Blender 验证](../tools/blender/README.md) · [Rust 资产测试](../src/asset/tests.rs) |
 | 文档 | 核对源码依据、参数和命令，检查相对链接、锚点与格式。迁移 [ADR](adr/README.md#迁移替代与归档) 时还要检查文件名、阶段目录、文件头、双向引用和归档永久链接。 |
 

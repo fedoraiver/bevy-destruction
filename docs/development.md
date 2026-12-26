@@ -28,6 +28,16 @@
 
 默认开发构建为 `bevy-destruction`、`avian3d` 和 `parry3d` 使用 `opt-level = 2`，以降低结构求解和碰撞开销，并保留开发构建的调试信息与断言。[开发构建配置](../Cargo.toml)
 
+### 动态链接开发构建
+
+从仓库根目录运行 `cargo bevy-run --locked`，等价于 `cargo run --locked --profile bevy-dev --features bevy/dynamic_linking`。仅构建时将展开命令中的 `run` 换成 `build`。[项目别名](../.cargo/config.toml) · [构建配置](../Cargo.toml)
+
+在 Windows MSVC 上，直接用 `dev` 动态链接 Bevy 时，`bevy_dylib` 的导出项过多，导入库可能超过 [MSVC 的 65,535 个成员上限](https://learn.microsoft.com/en-us/cpp/error-messages/tool-errors/linker-tools-error-lnk1189?view=msvc-170)，触发 `LNK1189`。`bevy-dev` 继承 `dev`，对未单独指定优化级别的外部依赖使用 `opt-level = 3`，减少[为跨包共享而导出的泛型实例](https://doc.rust-lang.org/cargo/reference/profiles.html#overrides-and-generics)。
+
+首次构建耗时较长，产物默认放在 `target/bevy-dev/`，后续可[复用缓存](#共享工作树构建缓存)。普通 `cargo run --locked` 和发布构建沿用原配置。
+
+若仍出现链接错误，用 `cargo --list` 确认 `bevy-run` 包含 `--profile bevy-dev`。用户级 Cargo 配置中若有同名数组别名，可移除该条或改写为等价的字符串，让项目别名覆盖它。[Cargo 配置合并规则](https://doc.rust-lang.org/cargo/reference/config.html#hierarchical-structure)
+
 ## 共享工作树构建缓存
 
 在用户级 Cargo 配置 `$CARGO_HOME/config.toml` 的 `[build]` 下设置 `build-dir`，让主检出和所有新工作树共用同一个中间产物目录。Windows 默认配置文件为 `%USERPROFILE%\.cargo\config.toml`。以下示例使用 D 盘的缓存路径。已有共享目录配置时，可直接从新工作树运行常规 Cargo 命令。
