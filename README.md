@@ -36,7 +36,7 @@ cargo run --locked
 - [开发规范](docs/development.md)说明工作区、构建、模块组织和在线 ECS 架构图的发布方式。
 - [Bevy ECS 开发规范](docs/bevy_ecs/README.md)和[外部插件指南](docs/bevy_plugins/README.md)记录 ECS 约定与插件接入。
 - [领域文档读取约定](docs/domain.md)按问题索引实现与验证入口。
-- [架构决策记录](docs/adr/README.md)和[任务跟踪约定](docs/issue-tracker.md)说明设计决定及工单的维护方式。
+- [任务跟踪约定](docs/issue-tracker.md)说明如何查找、复用工单和记录验收结果。
 
 ## 验证
 
